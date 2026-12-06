@@ -313,17 +313,23 @@ def _sortear(tables, unseated, counts, used_by_table, parejo=False) -> int:
     return len(slots)
 
 
+MIN_PER_TABLE = 5  # nivelado: no se rompe una mesa mientras queden ≥5 por mesa
+
+
 def _compute_rebalance(tables: list, waiting: list = None) -> dict:
     """Plan de NIVELADO asistido. Puro (no toca DB). Recibe las mesas OPEN como
     [{id, table_number, max_seats, player_ids:[...]}] y la lista de espera
     (player_ids ACTIVE sin mesa). Devuelve movimientos (from_id None = espera),
     mesas a cerrar y quiénes quedan en espera.
 
-    Regla del club: (1) sentar la espera; una mesa VACÍA (reserva creada a mano)
-    sólo se abre si hacen falta ≥2 lugares que no caben en las mesas en uso;
-    (2) consolidar: romper la mesa más chica mientras sus jugadores quepan en las
-    demás; (3) NIVELAR: todas las mesas en uso parejas (diferencia ≤ 1) — nunca
-    8/5 ni 9/6. El mínimo de 5 emerge de (2): una mesa corta se une si cabe.
+    Regla del club (MÍNIMO 5 POR MESA, decisión de Juan dic-2026):
+    (1) una mesa VACÍA abierta a mano (reserva) se usa si alcanza para que todas
+    queden con ≥ MIN_PER_TABLE (18 jugadores + 3ª mesa → 6/6/6), o si hacen falta
+    ≥2 lugares que no caben (nunca se abre por un solo jugador sin cupo);
+    (2) sentar la espera; (3) consolidar SÓLO si quedarían menos de MIN_PER_TABLE
+    por mesa (16 en 3 mesas → 6/5/5; 14 → se rompe una → 7/7), rompiendo la más
+    chica si sus jugadores caben en las demás; (4) NIVELAR: todas parejas
+    (diferencia ≤ 1) — nunca 8/5 ni 9/6.
     No mueve a nadie en mitad de una mano (el director aplica cuando quiere)."""
     waiting = list(waiting or [])
     state = {t["id"]: {"id": t["id"], "number": t["table_number"], "max": t["max_seats"],
@@ -345,11 +351,12 @@ def _compute_rebalance(tables: list, waiting: list = None) -> dict:
         # Arranque: sin mesas en uso, la primera reserva pasa a ser la mesa 1.
         in_use = [reserve.pop(0)]
 
-    # (1) Abrir reservas sólo si faltan ≥2 lugares para la espera (regla del club:
-    # no se abre una mesa nueva por un solo jugador; ese queda en espera).
+    # (1) Abrir reservas si alcanza para MIN_PER_TABLE en todas (la mesa que el
+    # director abrió a propósito se usa) o si faltan ≥2 lugares para la espera
+    # (no se abre una mesa nueva por un solo jugador sin cupo; ese queda en espera).
     total = sum(len(s["players"]) for s in in_use) + len(waiting)
     capacity = sum(s["max"] for s in in_use)
-    while total - capacity >= 2 and reserve:
+    while reserve and (total - capacity >= 2 or total >= MIN_PER_TABLE * (len(in_use) + 1)):
         opened = reserve.pop(0)
         in_use.append(opened)
         capacity += opened["max"]
@@ -366,8 +373,12 @@ def _compute_rebalance(tables: list, waiting: list = None) -> dict:
         else:
             target["players"].append(pid)
 
-    # (3) Consolidación: romper la mesa más chica mientras las demás la absorban.
+    # (3) Consolidación: sólo si no alcanza para MIN_PER_TABLE en cada mesa; ahí
+    # se rompe la más chica mientras las demás la absorban.
     while len(in_use) > 1:
+        seated = sum(len(s["players"]) for s in in_use)
+        if seated >= MIN_PER_TABLE * len(in_use):
+            break
         cand = min(in_use, key=lambda s: len(s["players"]))
         others = [s for s in in_use if s["id"] != cand["id"]]
         free = sum(s["max"] - len(s["players"]) for s in others)
