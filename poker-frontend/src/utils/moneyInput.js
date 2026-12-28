@@ -13,7 +13,8 @@ export const MAX_RULE_ERROR = 'El máximo es $100.000.000';
 // backend y nadie tocó sigue siendo número y se devuelve exacto.
 export function parseMoney(value) {
   if (typeof value === 'number') return value;
-  const text = String(value ?? '').trim();
+  // Una regla nueva arranca en 0 y se escribe encima: "0200.000" es 200.000.
+  const text = String(value ?? '').trim().replace(/^0+(?=\d)/, '');
   if (text === '') return 0;
   if (PLAIN.test(text)) return Number(text.replace(',', '.'));
   const grouped = text.match(GROUPED);
@@ -31,5 +32,5 @@ export function moneyText(value) {
   return /\.\d{3,}/.test(text) ? String(Number(value.toFixed(2))) : text;
 }
 
-// Los ceros de la izquierda sobran: una regla nueva arranca en 0 y se escribe encima.
-export const cleanMoneyText = (text) => text.replace(/[^\d.,]/g, '').replace(/^0+(?=\d)/, '');
+// No quita los ceros de la izquierda: al cambiar el 2 de 200000 por un 3, el campo pasa por "00000".
+export const cleanMoneyText = (text) => text.replace(/[^\d.,]/g, '');
