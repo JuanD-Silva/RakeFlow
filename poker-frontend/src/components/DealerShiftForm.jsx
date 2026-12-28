@@ -130,10 +130,11 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
     setError(null);
     setForceConfirm(null);
 
-    let finalDealerId = confirmedDealerId || dealerId;
+    let finalDealerId = dealerId;
 
     try {
       setLoading(true);
+      if (confirmedDealerId) finalDealerId = confirmedDealerId;
 
       // Crear dealer nuevo si corresponde
       if (needsDealer && isCreatingNew && !confirmedDealerId) {
@@ -150,8 +151,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
         const created = await dealerService.create(typed);
         // El turno copia las tarifas GUARDADAS: si no son las escritas, se confirma antes de
         // tocar turnos. Si coinciden no se pregunta (p. ej. al reintentar uno recién creado).
-        if (created.already_existed &&
-            (created.hourly_rate_cop !== typed.hourly_rate_cop || created.rake_pct !== typed.rake_pct)) {
+        if (created.hourly_rate_cop !== typed.hourly_rate_cop || created.rake_pct !== typed.rake_pct) {
           setExistingDealer(created);
           return;
         }

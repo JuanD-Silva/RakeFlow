@@ -52,6 +52,7 @@ export default function DealerManager() {
 
   const startEdit = (dealer) => {
     setExistsNotice(null);
+    setCreating(false);
     setEditingId(dealer.id);
     setDraft({
       name: dealer.name,
@@ -95,7 +96,6 @@ export default function DealerManager() {
         if (dealer.already_existed) {
           // No se guardó nada: se abre la edición con las tarifas que tiene, no con las escritas.
           setDealers((prev) => (prev.some((d) => d.id === dealer.id) ? prev : [...prev, dealer]));
-          setCreating(false);
           startEdit(dealer);
           setExistsNotice(`${dealer.name} ya existe. Sus tarifas no cambiaron. Edítalas aquí si lo necesitas.`);
           load();

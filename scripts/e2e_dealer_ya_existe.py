@@ -7,22 +7,18 @@ También fija lo que NO debe cambiar: el 201 (la mesa vuelve a crear en cada rei
 front anterior depende de él), el aislamiento entre clubes y el dealer inactivo o con otras
 mayúsculas, que sigue creando uno nuevo.
 
-LOCAL, no toca prod. Requisitos: Docker Postgres :5433 con el esquema al día.
-Uso: python scripts/test_dealer_ya_existe.py
+LOCAL, no toca prod. Requiere uvicorn en :8010 y Docker Postgres :5433, con la misma SECRET_KEY.
+Uso: venv/bin/python scripts/e2e_dealer_ya_existe.py
 """
 import os
 import pathlib
 import subprocess
 import sys
-import time
 
 import httpx
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PORT = 8037
-BASE = f"http://127.0.0.1:{PORT}"
-DATABASE_URL = "postgresql://poker_admin:secure_password@localhost:5433/poker_treasury_db"
-os.environ["DATABASE_URL"] = DATABASE_URL  # nunca la de un .env
+BASE = "http://127.0.0.1:8010"
 os.environ.setdefault("SECRET_KEY", "solo-para-pruebas")
 
 sys.path.insert(0, str(ROOT))
@@ -120,26 +116,7 @@ def pruebas(c):
           "si la existente está inactiva: crea una nueva con lo escrito")
 
 
-def main():
-    proc = subprocess.Popen([str(ROOT / "venv/bin/uvicorn"), "app.main:app", "--host", "127.0.0.1", "--port", str(PORT)],
-                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    try:
-        with httpx.Client(base_url=BASE, timeout=30) as c:
-            for _ in range(50):
-                try:
-                    c.get("/")
-                    break
-                except httpx.TransportError:
-                    time.sleep(0.5)
-            else:
-                sys.exit("el backend no levantó")
-            pruebas(c)
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-    print(f"\n{f'FALLA: {fallas}' if fallas else 'TODO OK'}")
-    sys.exit(1 if fallas else 0)
-
-
-if __name__ == "__main__":
-    main()
+with httpx.Client(base_url=BASE, timeout=30) as cliente:
+    pruebas(cliente)
+print(f"\n{f'FALLA: {fallas}' if fallas else 'TODO OK'}")
+sys.exit(1 if fallas else 0)
