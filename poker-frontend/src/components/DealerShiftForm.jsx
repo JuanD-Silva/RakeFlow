@@ -24,7 +24,10 @@ function formatElapsed(minutes) {
  *       "declare" → rake contado HASTA AHORA (total acumulado, NO cierra el
  *                   turno) — mantiene el pago estimado del dealer al día
  */
-export default function DealerShiftForm({ mode, sessionId, currentShift, onSuccess }) {
+export default function DealerShiftForm({ mode, sessionId, currentShift: latestShift, onSuccess }) {
+  // El turno queda FIJO al abrir el formulario: el padre lo refresca cada 15s y,
+  // si el dealer ya cambió, el rake escrito para uno se le cargaría al otro.
+  const [currentShift] = useState(latestShift);
   const [dealers, setDealers] = useState([]);
   const [dealerId, setDealerId] = useState("");
   // Prefill UNA sola vez al montar (initializer, no effect): el padre refresca
@@ -168,11 +171,11 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
       if (mode === 'start') {
         await dealerService.startShift(sessionId, finalDealerId, force);
       } else if (mode === 'change') {
-        await dealerService.changeShift(sessionId, finalDealerId, rake, force);
+        await dealerService.changeShift(sessionId, finalDealerId, rake, currentShift?.id, force);
       } else if (mode === 'declare') {
-        await dealerService.declareShiftRake(sessionId, rake);
+        await dealerService.declareShiftRake(sessionId, rake, currentShift?.id);
       } else {
-        await dealerService.endShift(sessionId, rake);
+        await dealerService.endShift(sessionId, rake, currentShift?.id);
       }
       onSuccess();
     } catch (err) {
@@ -180,6 +183,9 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
       if (err.response?.status === 409 && detail?.includes("turno abierto en")) {
         // Dealer en otra mesa: ofrecer force
         setForceConfirm(detail);
+      } else if (!err.response) {
+        // Sin respuesta el turno pudo quedar guardado: no decir que falló.
+        setError("No llegó respuesta y no sabemos si se guardó. Cierra esta ventana y revisa la mesa antes de repetir.");
       } else {
         setError(detail || "Error procesando el turno.");
       }

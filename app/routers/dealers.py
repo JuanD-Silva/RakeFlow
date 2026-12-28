@@ -164,6 +164,94 @@ async def _get_open_shift(db: AsyncSession, session_id: int, club_id: int, for_u
     return result.scalars().first()
 
 
+JUST_CHANGED = ("El dealer de esta mesa acaba de cambiar. Este envío no se guardó. "
+                "Cierra esta ventana y revisa la mesa.")
+
+
+def _pesos(amount: Optional[float]) -> str:
+    return f"${float(amount or 0):,.0f}".replace(",", ".")
+
+
+async def _reject_if_not_expected_shift(
+    db: AsyncSession, session_id: int, club_id: int,
+    shift_id: Optional[int], current: Optional[models.DealerShift],
+) -> None:
+    """La pantalla manda el turno que tenía delante. Si ya no es el abierto
+    (envío repetido, u otra persona cambió la mesa), 409: aplicarlo cargaría al
+    dealer de ahora el rake contado para el anterior. Sin shift_id (página
+    anterior a este cambio) no hay con qué comparar.
+
+    OJO: estos textos no pueden decir "turno abierto en": con esa frase el
+    formulario ofrece "Asignar igual"."""
+    if shift_id is None or (current and current.id == shift_id):
+        return
+    rows = (await db.execute(
+        select(models.DealerShift, models.Dealer.name)
+        .join(models.Dealer, models.Dealer.id == models.DealerShift.dealer_id)
+        .where(
+            models.DealerShift.id.in_([shift_id, current.id if current else shift_id]),
+            models.DealerShift.session_id == session_id,
+            models.DealerShift.club_id == club_id,
+            models.Dealer.club_id == club_id,
+        )
+    )).all()
+    by_id = {s.id: (s, name) for s, name in rows}
+    parts = []
+    if shift_id in by_id:
+        ended, name = by_id[shift_id]
+        parts.append(f"El turno de {name} ya había terminado con {_pesos(ended.declared_rake)} de rake.")
+    if current and current.id in by_id:
+        parts.append(f"Ahora está {by_id[current.id][1]} en la mesa.")
+    elif not current:
+        parts.append("Ahora no hay dealer en la mesa.")
+    parts.append("Este envío no se guardó. Cierra esta ventana y revisa la mesa.")
+    raise HTTPException(status_code=409, detail=" ".join(parts))
+
+
+async def _resolve_change_to_current_dealer(
+    db: AsyncSession, current: models.DealerShift, data: schemas.DealerShiftChange
+) -> dict:
+    """El entrante YA es el dealer de la mesa: casi siempre es el mismo cambio
+    reenviado porque se perdió la respuesta. Nunca abre otro turno: cerraría el
+    del entrante con el rake del saliente y lo contaría dos veces.
+
+    Repetición idéntica => éxito, sin tocar nada. Cualquier otra => 409."""
+    name = (await db.execute(
+        select(models.Dealer.name).where(
+            models.Dealer.id == current.dealer_id,
+            models.Dealer.club_id == current.club_id,
+        )
+    )).scalar() or ""
+    # change_shift usa el mismo instante para cerrar uno y abrir el otro: así se
+    # reconoce al saliente de ESTE cambio sin guardar nada adicional.
+    row = (await db.execute(
+        select(models.DealerShift, models.Dealer.name)
+        .join(models.Dealer, models.Dealer.id == models.DealerShift.dealer_id)
+        .where(
+            models.DealerShift.session_id == current.session_id,
+            models.DealerShift.club_id == current.club_id,
+            models.Dealer.club_id == current.club_id,
+            models.DealerShift.id != current.id,
+            models.DealerShift.end_time == current.start_time,
+        )
+        .order_by(models.DealerShift.id.desc())
+    )).first()
+    if row and data.shift_id in (None, row[0].id):
+        outgoing, outgoing_name = row
+        if abs(float(outgoing.declared_rake or 0) - float(data.declared_rake)) < 0.01:
+            return _shift_to_dict(current, name)
+        raise HTTPException(status_code=409, detail=(
+            f"El cambio a {name} ya había quedado guardado, con {_pesos(outgoing.declared_rake)} "
+            f"de rake para {outgoing_name}. Los {_pesos(data.declared_rake)} de este envío no se guardaron. "
+            "Cierra esta ventana y revisa la mesa."
+        ))
+    await _reject_if_not_expected_shift(db, current.session_id, current.club_id, data.shift_id, current)
+    raise HTTPException(
+        status_code=409,
+        detail=f"{name} ya está en la mesa. Este envío no se guardó. Cierra esta ventana y revisa la mesa.",
+    )
+
+
 async def _validate_dealer_available(
     db: AsyncSession, dealer_id: int, club_id: int, session_id: int, force: bool
 ) -> models.Dealer:
@@ -976,8 +1064,7 @@ async def activate_dealer(
     )
     await db.commit()
 
-    uids = [user.id] + [u.id for u in hermanas]
-    access_token = accounts.token_for(user, club, uids)
+    access_token = accounts.token_for(user, club, [user] + hermanas)
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -1401,14 +1488,22 @@ async def change_shift(
     current_club: models.Club = Depends(get_current_club),
 ):
     """Cambio de dealer atómico: cierra el turno actual declarando su rake
-    contado y abre el del dealer entrante en la misma transacción."""
+    contado y abre el del dealer entrante en la misma transacción. Repetir el
+    mismo envío no cambia nada."""
     await _get_open_session(db, session_id, current_club.id)
 
     current_shift = await _get_open_shift(db, session_id, current_club.id, for_update=True)
+    # Doble toque: el segundo envío espera el lock y el turno que esperaba ya se
+    # cerró, así que no ve ninguno. Se vuelve a leer SOLO para reconocer la
+    # repetición o avisar; nunca para cerrar el turno recién abierto.
+    seen = current_shift or await _get_open_shift(db, session_id, current_club.id)
+    if seen and seen.dealer_id == data.dealer_id:
+        return await _resolve_change_to_current_dealer(db, seen, data)
+    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, seen)
     if not current_shift:
         raise HTTPException(
             status_code=409,
-            detail="No hay un dealer asignado en esta mesa. Usa asignar dealer.",
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa. Usa asignar dealer.",
         )
 
     dealer = await _validate_dealer_available(db, data.dealer_id, current_club.id, session_id, data.force)
@@ -1456,8 +1551,14 @@ async def end_shift(
     await _get_open_session(db, session_id, current_club.id)
 
     current_shift = await _get_open_shift(db, session_id, current_club.id, for_update=True)
+    # Si el turno se cerró mientras se esperaba el lock, se relee solo para avisar.
+    seen = current_shift or await _get_open_shift(db, session_id, current_club.id)
+    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, seen)
     if not current_shift:
-        raise HTTPException(status_code=409, detail="No hay un dealer asignado en esta mesa.")
+        raise HTTPException(
+            status_code=409,
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa.",
+        )
 
     current_shift.end_time = datetime.utcnow()
     current_shift.declared_rake = float(data.declared_rake)
@@ -1534,8 +1635,14 @@ async def declare_shift_rake(
     await _get_open_session(db, session_id, current_club.id)
 
     current_shift = await _get_open_shift(db, session_id, current_club.id, for_update=True)
+    # Si el turno se cerró mientras se esperaba el lock, se relee solo para avisar.
+    seen = current_shift or await _get_open_shift(db, session_id, current_club.id)
+    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, seen)
     if not current_shift:
-        raise HTTPException(status_code=409, detail="No hay un dealer asignado en esta mesa.")
+        raise HTTPException(
+            status_code=409,
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa.",
+        )
 
     previous = current_shift.declared_rake
     current_shift.declared_rake = float(data.declared_rake)

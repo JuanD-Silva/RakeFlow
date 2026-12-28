@@ -160,7 +160,6 @@ async def login(request: Request, db: AsyncSession = Depends(get_db)):
         )
 
     login_failures.reset(throttle_key)
-    uids = [u.id for u in matches]
 
     # Varias cuentas abiertas por esta clave → que elija la persona, no el server.
     if len(matches) > 1:
@@ -173,7 +172,7 @@ async def login(request: Request, db: AsyncSession = Depends(get_db)):
         return {
             "multi_account": True,
             "accounts": await accounts.account_views(db, matches),
-            "select_token": accounts.create_select_token(matches[0].phone, uids),
+            "select_token": accounts.create_select_token(matches[0].phone, matches),
         }
 
     user = matches[0]
@@ -183,7 +182,7 @@ async def login(request: Request, db: AsyncSession = Depends(get_db)):
     if not club:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Club no encontrado")
 
-    access_token = accounts.token_for(user, club, uids)
+    access_token = accounts.token_for(user, club, matches)
 
     user.last_login_at = datetime.utcnow()
     await log_action(
@@ -212,22 +211,22 @@ class SwitchAccountIn(BaseModel):
     user_id: int
 
 
-async def _issue_for_account(db: AsyncSession, user_id: int, allowed_ids: list[int]) -> dict:
+async def _issue_for_account(db: AsyncSession, user_id: int, marks: dict) -> dict:
     """Emite el access_token de la cuenta elegida.
 
-    `allowed_ids` son SIEMPRE las cuentas que la CLAVE de esta sesión abrió (del
-    select_token, o del claim `uids` del access_token). NO se re-derivan del
-    teléfono: si se derivaran, una cuenta fraudulenta creada por un club con el
+    `marks` son SIEMPRE las cuentas que la CLAVE de esta sesión abrió (del
+    select_token o del access_token), y cada una debe seguir igual hoy: activa y
+    con la misma clave. El token nuevo solo hereda las que siguen vigentes. NO se
+    re-derivan del teléfono: si se derivaran, una cuenta fraudulenta creada por un club con el
     número de otra persona podría saltar a las cuentas reales de esa persona.
 
     La respuesta espeja la del login (el front rutea con role/setup_completed).
     """
-    if user_id not in allowed_ids:
+    if str(user_id) not in marks:
         raise HTTPException(status_code=403, detail="Esa cuenta no es tuya")
-    user = (await db.execute(
-        select(models.User).where(models.User.id == user_id)
-    )).scalars().first()
-    if not user or not user.is_active or user.hashed_password is None:
+    vigentes = await accounts.accounts_still_open(db, marks)
+    user = next((u for u in vigentes if u.id == user_id), None)
+    if user is None:
         raise HTTPException(status_code=401, detail="Cuenta no disponible")
     club = (await db.execute(
         select(models.Club).where(models.Club.id == user.club_id)
@@ -237,7 +236,7 @@ async def _issue_for_account(db: AsyncSession, user_id: int, allowed_ids: list[i
     user.last_login_at = datetime.utcnow()
     await db.commit()
     return {
-        "access_token": accounts.token_for(user, club, allowed_ids),
+        "access_token": accounts.token_for(user, club, vigentes),
         "token_type": "bearer",
         "setup_completed": club.setup_completed or False,
         "email_verified": club.email_verified or False,
@@ -260,15 +259,7 @@ async def select_account(
     payload = accounts.decode_select_token(data.select_token)
     if not payload:
         raise HTTPException(status_code=401, detail="Sesión de selección vencida; vuelve a entrar")
-    return await _issue_for_account(db, data.user_id, [int(u) for u in payload["uids"]])
-
-
-def _session_uids(claims: dict, current_user: models.User) -> list[int]:
-    """Cuentas que la clave de ESTA sesión abrió (claim `uids`). Tokens viejos
-    (sin el claim) → solo la propia: no cambian de cuenta hasta re-loguear.
-    Jamás se re-derivan del teléfono."""
-    uids = claims.get("uids") or [current_user.id]
-    return [int(u) for u in uids]
+    return await _issue_for_account(db, data.user_id, payload["marks"])
 
 
 @router.get("/auth/my-accounts")
@@ -279,17 +270,12 @@ async def my_accounts(
     current_user: models.User = Depends(get_current_user),
     claims: dict = Depends(get_token_claims),
 ):
-    """Cuentas de esta sesión (para el switcher). SOLO las que la clave abrió:
-    jamás lista cuentas ajenas que casualmente compartan el teléfono."""
-    mine = list((await db.execute(
-        select(models.User).where(
-            models.User.id.in_(_session_uids(claims, current_user)),
-            models.User.is_active == True,  # noqa: E712
-            models.User.hashed_password.isnot(None),
-        ).order_by(models.User.club_id, models.User.id)
-    )).scalars().all())
-    if not mine:
-        mine = [current_user]
+    """Cuentas de esta sesión (para el switcher). SOLO las que la clave abrió y
+    siguen vigentes: jamás lista cuentas ajenas que casualmente compartan el
+    teléfono. Tokens sin marcas → solo la propia."""
+    mine = await accounts.accounts_still_open(db, claims.get("marks"))
+    if all(u.id != current_user.id for u in mine):
+        mine.insert(0, current_user)
     return {"accounts": await accounts.account_views(db, mine, current_id=current_user.id)}
 
 
@@ -303,8 +289,12 @@ async def switch_account(
     claims: dict = Depends(get_token_claims),
 ):
     """Cambiar de cuenta sin volver a escribir la clave: solo entre las cuentas
-    que la clave de esta sesión ya abrió."""
-    return await _issue_for_account(db, data.user_id, _session_uids(claims, current_user))
+    que la clave de esta sesión ya abrió y que no han cambiado desde entonces."""
+    marks = claims.get("marks")
+    if not marks:
+        # Sesión anterior a este control: sigue abierta, pero no puede cambiar.
+        raise HTTPException(status_code=401, detail="Vuelve a entrar con tu clave para cambiar de cuenta")
+    return await _issue_for_account(db, data.user_id, marks)
 
 
 @router.get("/auth/me")

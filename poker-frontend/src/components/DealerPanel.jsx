@@ -70,6 +70,14 @@ export default function DealerPanel({ sessionId, publicToken, refreshTrigger, on
     onChanged?.(); // p.ej. la sección de rake de la mesa se refresca al instante
   };
 
+  // Cerrar sin éxito también refresca: el envío pudo guardarse aunque se
+  // perdiera la respuesta, y la mesa debe mostrar al dealer que quedó.
+  const handleClose = () => {
+    setModalMode(null);
+    setReloadKey(k => k + 1);
+    onChanged?.();
+  };
+
   if (!sessionId) return null;
 
   return (
@@ -183,7 +191,7 @@ export default function DealerPanel({ sessionId, publicToken, refreshTrigger, on
 
       <Modal
         isOpen={!!modalMode}
-        onClose={() => setModalMode(null)}
+        onClose={handleClose}
         title={
           modalMode === "start" ? "Asignar Dealer" :
           modalMode === "change" ? "Cambio de Dealer" :

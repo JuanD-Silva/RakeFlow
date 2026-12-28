@@ -36,6 +36,7 @@ AUTONOMOS = [
     "test_meta_mensual_cierre.py", "test_editar_montos.py",
     "test_phone_verify.py", "test_pr5_vip.py", "test_push_service.py", "test_push_triggers.py",
     "test_rebalance_min5.py", "test_reto_escalonado.py",
+    "test_repetir_cambio_dealer.py",
     "test_adoption_funnel.py", "test_auto_seat.py", "test_declare_rake.py", "test_details_bonus.py",
     "test_pr11_highlight.py", "test_pr8_retention.py", "test_rate_limit_ip.py", "test_security_hotfix.py",
     "test_self_register.py", "test_session_dealer_payments.py", "test_session_rake_summary.py",
@@ -47,6 +48,8 @@ AUTONOMOS = [
 CON_BACKEND = [
     "e2e_club_info_tables.py", "e2e_jackpot_publico.py", "e2e_multi_cuenta.py", "e2e_players_insights.py",
     "e2e_push.py", "e2e_push_triggers.py", "e2e_reto_escalonado.py",
+    "e2e_cambio_cuenta.py",
+    "e2e_sesion_tras_cambio_clave.py",
 ]
 # No se automatizan: se informan en cada corrida con su motivo.
 EXCLUIDOS = {
