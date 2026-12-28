@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../api/axios';
+import { MAX_RULE_AMOUNT, MAX_RULE_ERROR, MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from './MoneyField';
 import {
   CurrencyDollarIcon,
   ChartPieIcon,
@@ -158,6 +160,11 @@ export default function ConfigPanel() {
 
   const updateRule = (index, field, value) => {
     const updated = [...rules];
+    // Porcentaje y dinero se leen distinto ("33.333" % no es 33333): al cambiar entre ellos, pasa el número.
+    if (field === 'rule_type' && (value === 'PERCENTAGE') !== (updated[index].rule_type === 'PERCENTAGE')) {
+      const read = value === 'PERCENTAGE' ? parseMoney : parseFloat;
+      updated[index].value = read(updated[index].value) || 0;
+    }
     updated[index][field] = value;
     setRules(updated);
   };
@@ -184,12 +191,21 @@ export default function ConfigPanel() {
       setMessage({ type: 'error', text: 'Todas las reglas deben tener nombre.' });
       return;
     }
+    const amounts = rules.filter(r => r.rule_type !== 'PERCENTAGE').map(r => parseMoney(r.value));
+    if (amounts.some(Number.isNaN)) {
+      setMessage({ type: 'error', text: MONEY_ERROR });
+      return;
+    }
+    if (amounts.some(a => a > MAX_RULE_AMOUNT)) {
+      setMessage({ type: 'error', text: MAX_RULE_ERROR });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
       await api.post('/config/distribution', rules.map(r => ({
         name: r.name.trim(), rule_type: r.rule_type,
-        value: parseFloat(r.value) || 0, priority: r.priority
+        value: r.rule_type === 'PERCENTAGE' ? parseFloat(r.value) || 0 : parseMoney(r.value), priority: r.priority
       })));
       setMessage({ type: 'success', text: 'Reglas guardadas correctamente.' });
     } catch (err) {
@@ -331,23 +347,28 @@ export default function ConfigPanel() {
                     {rule.rule_type === 'PERCENTAGE' ? 'Porcentaje' : rule.rule_type === 'QUOTA' ? 'Meta mensual' : 'Monto por sesion'}
                   </label>
                   <div className="relative">
-                    {rule.rule_type !== 'PERCENTAGE' && (
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm font-bold pointer-events-none">$</span>
-                    )}
-                    <input
-                      type="number"
-                      value={rule.value}
-                      onChange={(e) => updateRule(index, 'value', e.target.value)}
-                      className={`w-full bg-gray-900 border border-gray-600 rounded-xl py-3 text-white font-mono text-lg font-bold outline-none focus:ring-1 transition-all ${
-                        rule.rule_type === 'PERCENTAGE'
-                          ? 'text-right pr-10 pl-4 focus:border-blue-500 focus:ring-blue-500/50'
-                          : 'text-right pr-4 pl-8 focus:border-amber-500 focus:ring-amber-500/50'
-                      }`}
-                      placeholder="0"
-                      min="0"
-                    />
-                    {rule.rule_type === 'PERCENTAGE' && (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-lg font-bold pointer-events-none">%</span>
+                    {rule.rule_type === 'PERCENTAGE' ? (
+                      <>
+                        <input
+                          type="number"
+                          value={rule.value}
+                          onChange={(e) => updateRule(index, 'value', e.target.value)}
+                          className="w-full bg-gray-900 border border-gray-600 rounded-xl py-3 text-white font-mono text-lg font-bold outline-none focus:ring-1 transition-all text-right pr-10 pl-4 focus:border-blue-500 focus:ring-blue-500/50"
+                          placeholder="0"
+                          min="0"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-lg font-bold pointer-events-none">%</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm font-bold pointer-events-none">$</span>
+                        <MoneyField
+                          value={rule.value}
+                          onChange={(value) => updateRule(index, 'value', value)}
+                          className="w-full bg-gray-900 border border-gray-600 rounded-xl py-3 text-white font-mono text-lg font-bold outline-none focus:ring-1 transition-all text-right pr-4 pl-8 focus:border-amber-500 focus:ring-amber-500/50"
+                          placeholder="0"
+                        />
+                      </>
                     )}
                   </div>
                 </div>

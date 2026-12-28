@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/axios';
+import { MAX_RULE_AMOUNT, MAX_RULE_ERROR, MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from '../components/MoneyField';
 import {
   CurrencyDollarIcon,
   UserGroupIcon,
@@ -21,6 +23,7 @@ export default function Setup() {
 
   const [wantsMeta, setWantsMeta] = useState(null); // null = no elegido, true/false
   const [goal, setGoal] = useState('');
+  const [goalError, setGoalError] = useState('');
   const [partners, setPartners] = useState([
     { name: 'Socio Principal', percentage: 100 }
   ]);
@@ -37,6 +40,13 @@ export default function Setup() {
       setStep(newStep);
       setTransitioning(false);
     }, 200);
+  };
+
+  const confirmGoal = () => {
+    const amount = parseMoney(goal);
+    const problem = Number.isNaN(amount) ? MONEY_ERROR : amount > MAX_RULE_AMOUNT ? MAX_RULE_ERROR : '';
+    setGoalError(problem);
+    if (!problem) changeStep(2);
   };
 
   const addPartner = () => {
@@ -59,7 +69,7 @@ export default function Setup() {
 
     setLoading(true);
     try {
-      const finalGoal = goal === '' ? 0 : parseFloat(goal);
+      const finalGoal = parseMoney(goal);
       await api.post('/config/initial-setup', {
         monthly_goal: finalGoal,
         partners: partners.map(p => ({
@@ -238,15 +248,14 @@ export default function Setup() {
                   </label>
                   <div className="relative mb-4">
                     <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-2xl font-light">$</span>
-                    <input
-                      type="number"
+                    <MoneyField
                       value={goal}
-                      onChange={(e) => setGoal(e.target.value)}
+                      onChange={setGoal}
                       className="w-full bg-gray-900/60 text-white border border-gray-600 rounded-xl py-4 pl-10 pr-4 focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 outline-none font-mono text-3xl font-bold placeholder-gray-600 transition-all"
                       placeholder="0"
-                      min="0"
                     />
                   </div>
+                  {goalError && <p className="text-red-400 text-xs mb-2 px-1">{goalError}</p>}
                   <p className="text-gray-600 text-xs mb-4 px-1">
                     Este monto se descuenta primero del rake de cada sesion. Cuando se alcance la meta en el mes, el resto va a los socios.
                   </p>
@@ -264,7 +273,7 @@ export default function Setup() {
               )}
 
               <button
-                onClick={() => changeStep(2)}
+                onClick={confirmGoal}
                 disabled={wantsMeta === null}
                 className={`w-full py-4 rounded-xl font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
                   wantsMeta !== null

@@ -1,6 +1,8 @@
 // src/components/StatsPanel.jsx
 import { useState, useEffect } from 'react';
 import { statsService } from '../api/services';
+import { MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from './MoneyField';
 import api from '../api/axios';
 import { formatMoney } from '../utils/formatters';
 import {
@@ -24,6 +26,7 @@ export default function StatsPanel({ refreshTrigger, sessionId = null }) {
   // Ajuste de jackpot
   const [showAdjust, setShowAdjust] = useState(false);
   const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustError, setAdjustError] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustType, setAdjustType] = useState('subtract'); // 'add' o 'subtract'
   const [adjusting, setAdjusting] = useState(false);
@@ -68,7 +71,8 @@ export default function StatsPanel({ refreshTrigger, sessionId = null }) {
   }, [refreshTrigger, sessionId]);
 
   const handleAdjust = async () => {
-    const amt = parseFloat(adjustAmount);
+    const amt = parseMoney(adjustAmount);
+    setAdjustError(Number.isNaN(amt) ? MONEY_ERROR : '');
     if (!amt || amt <= 0) return;
     setAdjusting(true);
     try {
@@ -140,15 +144,15 @@ export default function StatsPanel({ refreshTrigger, sessionId = null }) {
               {/* Monto */}
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm font-bold">$</span>
-                <input
-                  type="number"
+                <MoneyField
                   value={adjustAmount}
-                  onChange={(e) => setAdjustAmount(e.target.value)}
+                  onChange={setAdjustAmount}
                   placeholder="Monto"
-                  min="1"
                   className="w-full bg-gray-900 border border-gray-600 rounded-xl py-3 pl-8 pr-4 text-white font-mono text-lg font-bold outline-none focus:border-purple-500 transition-colors"
                 />
               </div>
+
+              {adjustError && <p className="text-red-400 text-xs">{adjustError}</p>}
 
               {/* Razon */}
               <input
@@ -162,7 +166,7 @@ export default function StatsPanel({ refreshTrigger, sessionId = null }) {
               {/* Confirmar */}
               <button
                 onClick={handleAdjust}
-                disabled={adjusting || !adjustAmount || parseFloat(adjustAmount) <= 0}
+                disabled={adjusting || parseMoney(adjustAmount) === 0}
                 className={`w-full py-3 rounded-xl font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed ${
                   adjustType === 'subtract'
                     ? 'bg-red-600 hover:bg-red-500 text-white'
