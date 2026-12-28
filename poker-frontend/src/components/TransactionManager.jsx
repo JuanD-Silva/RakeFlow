@@ -40,7 +40,7 @@ export default function TransactionManager({ player, onClose, onUpdate }) {
   // Helper para mostrar notificaciones temporales
   const showNotification = (msg, type = 'success') => {
     setNotification({ msg, type });
-    setTimeout(() => setNotification(null), 3000); // Se borra a los 3 segundos
+    setTimeout(() => setNotification(null), type === 'error' ? 6000 : 3000); // Un error trae más texto que leer
   };
 
   const typeMap = {
@@ -72,7 +72,8 @@ export default function TransactionManager({ player, onClose, onUpdate }) {
 
     } catch (error) {
       console.error("Error editando", error);
-      showNotification("Error al guardar cambios", "error");
+      const detail = error.response?.data?.detail;
+      showNotification(typeof detail === "string" ? detail : "Error al guardar cambios", "error");
     } finally {
       setLoading(false);
     }
@@ -110,7 +111,7 @@ export default function TransactionManager({ player, onClose, onUpdate }) {
         
         {/* NOTIFICACIÓN FLOTANTE */}
         {notification && (
-          <div className={`absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg shadow-lg text-sm font-bold z-20 flex items-center gap-2 animate-fade-in ${
+          <div className={`absolute top-4 left-1/2 -translate-x-1/2 w-max max-w-[90%] px-4 py-2 rounded-lg shadow-lg text-sm font-bold z-20 flex items-center gap-2 animate-fade-in ${
             notification.type === 'error' ? 'bg-red-500 text-white' : 'bg-emerald-500 text-white'
           }`}>
             {notification.type === 'success' && <CheckIcon className="w-4 h-4" />}
