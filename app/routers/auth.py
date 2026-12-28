@@ -73,7 +73,7 @@ async def register_club(request: Request, club_data: schemas.ClubCreate, db: Asy
 
     db.add_all([
         models.DistributionRule(club_id=new_club.id, name="Caja (Gastos Fijos)", rule_type=models.RuleType.MONTHLY_QUOTA, value=400000, priority=1, active=True),
-        models.DistributionRule(club_id=new_club.id, name="Utilidad Socios", rule_type=models.RuleType.PERCENTAGE, value=1.00, priority=2, active=True),
+        models.DistributionRule(club_id=new_club.id, name="Utilidad Socios", rule_type=models.RuleType.PERCENTAGE, value=100.0, priority=2, active=True),
     ])
 
     await db.commit()
