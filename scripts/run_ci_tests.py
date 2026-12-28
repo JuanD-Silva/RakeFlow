@@ -42,6 +42,7 @@ AUTONOMOS = [
     "test_subscription_ledger.py", "test_tournament_seating.py", "test_verify_flow.py",
     "test_reparto_socios.py",
     "e2e_delete_torneo.py", "e2e_preinscripcion.py",
+    "test_centavos_al_editar.py",
 ]
 # Esperan un backend ya corriendo en :8010.
 CON_BACKEND = [
