@@ -34,12 +34,12 @@ Confirmado por el dueño (2026-08-20), dos pilares que un competidor tipo PokerD
 
 ## Capabilities and Constraints
 
-- Multi-tenant por `club_id`; RBAC (OWNER/MANAGER/CASHIER/DEALER); multi-mesa cash y multi-torneo simultáneos.
+- Multi-tenant por `club_id`; RBAC (OWNER/MANAGER/CASHIER/DEALER/PLAYER); multi-mesa cash y multi-torneo simultáneos.
 - Motor de torneos completo: reloj server-authoritative, TV pública, builder de blinds, mesas con sorteo aleatorio y nivelado, re-entradas, dealers por mesa.
 - Capa pública sin auth (`/c/{token}`): mesas vivas, sorteo, jackpot — **regla dura: cero plata de jugadores en la capa pública** (excepciones deliberadas documentadas en `app/routers/public.py`).
 - Cobros recurrentes con Wompi; correo transaccional con Resend (`noreply@rakeflow.site`); OTP por Twilio Verify (requiere las claves `TWILIO_*`).
 - Terminología del dominio en español: rake, cortes, fiados, cortesías, sorteo de sillas, nivelar, re-entrada, quebró (BUST).
-- Todo cambio a producción va por rama + PR + revisor + merge + smoke (sin excepciones).
+- Todo cambio a producción va por rama + PR + check `pruebas` + QA + merge + smoke. Qué revisores aplican y quién fusiona está en `CLAUDE.md`.
 
 ## Brand Commitments
 
@@ -49,7 +49,7 @@ Confirmado por el dueño (2026-08-20), dos pilares que un competidor tipo PokerD
 
 ## Evidence on Hand
 
-- Datos reales de producción (sesiones, rake, jugadores, retención) — usables en análisis internos, nunca públicos.
+- Los datos reales de clubes y jugadores no se usan: ni en análisis, ni en pruebas, ni en ejemplos. Se trabaja con datos inventados.
 - Landing autoservicio existente (`poker-frontend/src/pages/Landing.jsx`) con contacto WhatsApp.
 - No hay testimonios ni casos de estudio publicables confirmados: **no inventarlos**.
 

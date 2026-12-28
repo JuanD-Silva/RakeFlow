@@ -7,12 +7,13 @@ disable-model-invocation: true
 # Crear migración Alembic (RakeFlow)
 
 ⚠️ **Dev y prod son DBs distintas, pero prod migra sola.**
-- **Local:** Postgres en Docker (`docker compose up -d`, puerto 5433). `./venv/bin/alembic upgrade head` solo toca esa DB. Para probar con datos reales: `scripts/refresh-local-db.sh` (copia prod → local, solo lee de prod).
+- **Local:** Postgres en Docker (`docker compose up -d`, puerto 5433). `./venv/bin/alembic upgrade head` solo toca esa DB. Prueba con filas inventadas, nunca con datos reales de clubes o jugadores.
 - **Prod:** el `Procfile` corre `alembic upgrade head && uvicorn ...` en cada deploy de Railway (auto-deploy desde `main`). Mergear el PR = aplicar la migración sobre clubes reales en vivo. Si la migración falla, el `&&` corta y el backend no arranca.
 
 Por eso:
-- **Aditivo (ADD COLUMN/TABLE/INDEX) = seguro.** Procede.
-- **Destructivo (DROP/RENAME/ALTER TYPE) = coordinar primero.** Detente y confírmalo con el usuario antes de mergear.
+- **Toda migración es ROJA:** la fusión la decide Juan David, aunque sea aditiva.
+- **Aditivo (ADD COLUMN/TABLE/INDEX) = riesgo bajo.** Puedes preparar el PR.
+- **Destructivo (DROP/RENAME/ALTER TYPE) = confirmar antes de escribirla.** Detente y pregúntale a Juan David.
 
 ## Pasos
 
@@ -56,4 +57,5 @@ Por eso:
 - [ ] SQL idempotente (`IF [NOT] EXISTS`).
 - [ ] Columnas nuevas no rompen filas existentes en producción.
 - [ ] `models.py` coincide con la migración.
-- [ ] Si es destructivo, lo confirmaste con el usuario antes de mergear.
+- [ ] La probaste sobre tablas con filas inventadas: el check `pruebas` migra una base vacía.
+- [ ] Juan David aprobó la fusión y, si es destructiva, también el cambio.

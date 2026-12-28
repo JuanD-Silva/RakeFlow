@@ -51,7 +51,7 @@ npm run lint     # ESLint
 - `app/routers/` — Route modules. Club operation: auth, users, players, sessions, transactions, tournaments, blind_templates, dealers, config. Money and reporting: payments (Wompi), stats, history, reports, audit. Own panels: dealer_self (`/dealer`), player_self (`/player`), push. No login: public (`/public`)
 - `app/models.py` — All SQLAlchemy models and enums
 - `app/schemas.py` — Pydantic request/response schemas
-- `app/services.py` — Shared money calculations (dealer shift pay, tournament pot and rake, jackpot). Rake distribution itself lives in `routers/sessions.py` (session close) and `routers/stats.py` (weekly)
+- `app/services.py` — Shared money calculations (dealer shift pay, partner percentages, tournament pot and rake, jackpot). Rake distribution itself lives in `routers/sessions.py` (session close) and `routers/stats.py` (weekly)
 - `app/player_stats.py` — Player rankings, investment, badges and streaks
 - `app/subscription_ledger.py`, `app/subscription_renewals.py`, `app/payments_wompi.py` — Club subscription billing
 - `app/database.py` — Async engine setup, session factory, `get_db` dependency
@@ -103,4 +103,5 @@ La sesión principal coordina. Usa `product-manager` antes de programar, los rev
 - Quién fusiona depende del nivel del cambio, definido en `.claude/agents/product-manager.md`. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO: decide Juan David. Ante la duda entre dos niveles, el más alto, y nunca se divide un cambio para bajarlo de nivel. Quien escribió el PR no lo fusiona por su cuenta.
 - Nadie fusiona si `pruebas` no está en verde. Es una regla de trabajo: GitHub no lo impide, así que compruébalo en el último commit del PR antes de fusionar.
 - `pruebas` migra una base vacía: una migración que solo falla con datos existentes pasa en verde. Revísala a mano.
+- Nunca uses datos reales de clubes o jugadores: ni en pruebas, ni en análisis, ni en ejemplos. Trabaja con datos inventados.
 - Los hooks corren solos: `protect-paths.py` bloquea editar `.env`, lockfiles y migraciones existentes; `validate-file.py` revisa cada `.py`, `.js` o `.jsx` editado. Si un hook bloquea algo, no lo esquives por Bash.

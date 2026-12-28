@@ -1,11 +1,11 @@
 ---
 name: smoke-prod
-description: Corre smoke tests read-only contra RakeFlow en producción (backend Railway + frontend Vercel) tras un deploy. Reporta HTTP status y latencia. Úsalo después de pushear a main o cuando se sospeche un outage.
+description: Corre smoke tests read-only contra RakeFlow en producción (backend Railway + frontend Vercel) tras un deploy. Reporta HTTP status y latencia. Úsalo después de fusionar a main o cuando se sospeche un outage.
 ---
 
 # Smoke test de producción (RakeFlow)
 
-Verificación rápida post-deploy. **Solo GETs read-only** — no muta nada, seguro de correr siempre. Hubo un outage de Railway/GCP que requirió redeploy manual, así que este check vale tras cada push a `main`.
+Verificación rápida post-deploy. **Solo GETs read-only** — no muta nada, seguro de correr siempre. Hubo un outage de Railway/GCP que requirió redeploy manual, así que este check vale tras cada fusión a `main`.
 
 ## Endpoints
 

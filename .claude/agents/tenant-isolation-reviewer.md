@@ -17,7 +17,7 @@ El tenant se resuelve siempre vía dependencia, nunca desde el request:
 
 ## Qué revisar (checklist)
 
-Enfócate en archivos `app/routers/*.py`, `app/services.py`, `app/player_stats.py`, `app/dealer_view.py`, `app/tournament_prereg.py`, `app/accounts.py` y cualquier query nueva/modificada.
+Enfócate en archivos `app/routers/*.py`, `app/services.py`, `app/player_stats.py`, `app/dealer_view.py`, `app/tournament_prereg.py`, `app/accounts.py`, `app/push_triggers.py` y cualquier query nueva/modificada.
 
 1. **Toda lectura filtra por club.** Cada `select(Model)` sobre un modelo con `club_id` (lista al día: `grep -n "^class \|club_id = " app/models.py`) debe tener `.where(Model.club_id == current_club.id)` o un join equivalente al club. Patrón correcto: `create_player` en [players.py](app/routers/players.py). `Transaction`, `TournamentPlayer` y `FinancialDistribution` NO tienen `club_id`: el filtro va por la tabla padre (sesión, torneo o jugador). El SQL crudo con `text()` cumple la misma regla con `club_id = :cid`: patrón en `open_cash_tables` de [public.py](app/routers/public.py).
 2. **Todo create/update asigna club desde el server.** `club_id=current_club.id`, NUNCA `club_id=payload.club_id`. Patrón correcto: `create_player` en [players.py](app/routers/players.py), `update_distribution_rules` en [config.py](app/routers/config.py). Los demás ids del payload (`player_id`, `session_id`...) también se validan contra el club: `assert_player_in_club` en [transactions.py](app/routers/transactions.py).
