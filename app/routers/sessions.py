@@ -544,7 +544,7 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
 
     # Los torneos SI cuentan para la meta: el rake de torneos del mes cubre las
     # obligaciones fijas antes que el cash de hoy. Se consume en orden de prioridad
-    # entre las reglas FIXED para no doble-contarlo. Es el mismo numero que muestra
+    # entre las reglas de meta para no doble-contarlo. Es el mismo numero que muestra
     # el dashboard (services.tournament_rake_in_range = fuente unica de verdad).
     _month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     tourney_credit = Decimal(str(await services.tournament_rake_in_range(
@@ -567,8 +567,10 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
 
             amount_to_pay = Decimal(0)
 
-            # --- LÓGICA DE REGLA FIJA (META/DEUDA) ---
-            if rule.rule_type == models.RuleType.FIXED:
+            # --- LÓGICA DE META/DEUDA (FIXED y QUOTA) ---
+            # Las dos son la meta del mes: el asistente inicial la guarda como FIXED;
+            # el registro y la pantalla de reglas, como QUOTA.
+            if rule.rule_type in (models.RuleType.FIXED, models.RuleType.MONTHLY_QUOTA):
                 # Excluimos las líneas de gasto reservadas: aunque un club nombre
                 # una regla igual, nunca cuentan como abono a la meta.
                 paid_stmt = select(func.sum(models.FinancialDistribution.amount)).join(models.Session).where(
