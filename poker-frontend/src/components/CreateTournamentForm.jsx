@@ -13,7 +13,9 @@ const STEPS = [
 // type="text" + inputMode="numeric" porque type="number" en Firefox/móvil deja
 // escribir letras (el navegador las muestra y el valor llega vacío → se creaba
 // el torneo con 0 en silencio).
-const digitsOnly = (s) => String(s ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+// No quita los ceros de la izquierda: al cambiar el 2 de 200000 por un 3, el campo
+// pasa por "00000"; si se recorta ahí, el torneo queda con precio $3.
+const digitsOnly = (s) => String(s ?? '').replace(/\D/g, '');
 
 // Evento sintético con el valor saneado (los setters solo leen e.target.value).
 const cleanEvt = (e) => ({ target: { value: digitsOnly(e.target.value) } });
@@ -52,7 +54,7 @@ export default function CreateTournamentForm({ onSuccess, onCancel }) {
 
     // Estructura de blinds + stack inicial (T4)
     const [blinds, setBlinds] = useState(DEFAULT_BLINDS);
-    const [startingStack, setStartingStack] = useState(0);
+    const [startingStack, setStartingStack] = useState('');
     // Ventanas de rebuy/addon (T4): hasta qué nivel están disponibles (vacío = sin límite)
     const [rebuyUntil, setRebuyUntil] = useState('');
     const [addonUntil, setAddonUntil] = useState('');
@@ -61,10 +63,11 @@ export default function CreateTournamentForm({ onSuccess, onCancel }) {
     // Cupo máximo (opcional). Vacío = sin límite; lleno => el link público anota en lista de espera.
     const [maxEntries, setMaxEntries] = useState('');
 
+    // Vacío = 0. Arrancan vacíos para que al escribir no quede "0200000".
     const [costs, setCosts] = useState({
-        buyin: 0, tip: 0, rebuy: 0, doubleRebuy: 0, addon: 0, doubleAddon: 0,
+        buyin: '', tip: '', rebuy: '', doubleRebuy: '', addon: '', doubleAddon: '',
         // fichas (puntos) que suma cada jugada al stack
-        tipChips: 0, rebuyChips: 0, doubleRebuyChips: 0, addonChips: 0, doubleAddonChips: 0,
+        tipChips: '', rebuyChips: '', doubleRebuyChips: '', addonChips: '', doubleAddonChips: '',
     });
     const [rake, setRake] = useState(10);
     const [placesPaid, setPlacesPaid] = useState(3);
@@ -282,7 +285,7 @@ export default function CreateTournamentForm({ onSuccess, onCancel }) {
                             <BlindStructureEditor
                                 value={blinds} onChange={setBlinds}
                                 startingStack={Number(startingStack) || 0}
-                                onLoadTemplate={(tpl) => { if (tpl.starting_stack != null) setStartingStack(tpl.starting_stack); }}
+                                onLoadTemplate={(tpl) => { if (tpl.starting_stack != null) setStartingStack(tpl.starting_stack || ''); }}
                             />
                             <p className="text-[10px] text-gray-600 mt-2">Stack inicial: <span className="text-violet-300 font-bold font-mono">{Number(startingStack) || 0}</span> fichas (se define en el buy-in, paso Costos). Cargar una plantilla también lo ajusta.</p>
                         </div>
