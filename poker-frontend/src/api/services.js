@@ -547,23 +547,26 @@ export const dealerService = {
         const res = await api.post(`/sessions/${sessionId}/dealer-shifts/start`, { dealer_id: dealerId, force });
         return res.data;
     },
-    changeShift: async (sessionId, dealerId, declaredRake, force = false) => {
+    // shiftId: el turno que se está cerrando o declarando. Si ya no es el abierto,
+    // el servidor rechaza el envío en vez de cargarle ese rake a otro dealer.
+    changeShift: async (sessionId, dealerId, declaredRake, shiftId, force = false) => {
         const res = await api.post(`/sessions/${sessionId}/dealer-shifts/change`, {
             dealer_id: dealerId,
             declared_rake: declaredRake,
+            shift_id: shiftId,
             force,
         });
         return res.data;
     },
-    endShift: async (sessionId, declaredRake) => {
-        const res = await api.post(`/sessions/${sessionId}/dealer-shifts/end`, { declared_rake: declaredRake });
+    endShift: async (sessionId, declaredRake, shiftId) => {
+        const res = await api.post(`/sessions/${sessionId}/dealer-shifts/end`, { declared_rake: declaredRake, shift_id: shiftId });
         return res.data;
     },
     getShiftDeclares: async (sessionId) =>
         (await api.get(`/sessions/${sessionId}/dealer-shifts/declares`)).data,
-    declareShiftRake: async (sessionId, declaredRake) => {
+    declareShiftRake: async (sessionId, declaredRake, shiftId) => {
         // Rake declarado HASTA AHORA del turno abierto (total acumulado, no cierra)
-        const res = await api.post(`/sessions/${sessionId}/dealer-shifts/declare-rake`, { declared_rake: declaredRake });
+        const res = await api.post(`/sessions/${sessionId}/dealer-shifts/declare-rake`, { declared_rake: declaredRake, shift_id: shiftId });
         return res.data;
     },
     // Liquidación: registrar un pago a un dealer (ledger de caja, no toca finanzas)
