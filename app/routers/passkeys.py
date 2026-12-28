@@ -64,7 +64,7 @@ from webauthn.helpers.structs import (
 from .. import accounts, auth_utils, models
 from ..audit import AuditAction, log_action, log_standalone
 from ..dependencies import get_current_user, get_db, get_token_claims
-from ..rate_limit import client_ip, limiter
+from ..rate_limit import client_ip, limiter, login_failures
 from .auth import _issue_for_account, _session_uids
 
 logger = logging.getLogger(__name__)
@@ -215,7 +215,9 @@ class CredentialIn(BaseModel):
 
 
 @player_router.post("/register/options")
-@limiter.limit("10/hour", key_func=client_ip)
+# 60/h por IP: en el WiFi del club todos comparten IP. La fuerza bruta de la
+# clave la frena el bloqueo POR CUENTA de abajo, no este límite.
+@limiter.limit("60/hour", key_func=client_ip)
 async def register_options(
     data: RegisterOptionsIn,
     request: Request,
@@ -223,6 +225,12 @@ async def register_options(
     user: models.User = Depends(get_current_user),
 ):
     _require_player(user)
+    # Acá se prueba la clave: mismo freno POR PERSONA (y mismo contador) que el
+    # login. Sin esto, una sesión robada sería un oráculo de claves.
+    throttle_key = user.phone or (user.email or f"uid:{user.id}").strip().lower()
+    if login_failures.blocked(throttle_key):
+        raise _err(429, "too_many_attempts",
+                   "Demasiados intentos con esta cuenta. Espera 15 minutos e intenta de nuevo.")
     loop = asyncio.get_event_loop()
     # Igual que el login: la clave agrupa a la persona, nunca el teléfono.
     if user.phone:
@@ -235,6 +243,7 @@ async def register_options(
     # cuenta de staff (dueño, cajero) o de dealer, esa no entra por huella.
     opened = [u for u in opened if u.role == models.UserRole.PLAYER]
     if user.id not in {u.id for u in opened}:
+        login_failures.fail(throttle_key)
         # 400 (no 401): el interceptor del front cierra sesión con un 401.
         raise _err(400, "bad_password", "Esa no es tu clave. Revísala e intenta de nuevo.")
 
@@ -269,7 +278,7 @@ async def register_options(
 
 
 @player_router.post("/register/verify", status_code=201)
-@limiter.limit("20/hour", key_func=client_ip)
+@limiter.limit("60/hour", key_func=client_ip)
 async def register_verify(
     data: CredentialIn,
     request: Request,

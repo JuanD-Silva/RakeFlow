@@ -296,6 +296,18 @@ def main():
             check(c.delete(f"{BASE}/player/passkeys/{lst[0]['id']}", headers=h_pb).status_code == 200,
                   "…y se pueden quitar (multi-cuenta)")
 
+            print("\n[7] Freno de claves malas (compartido con el login)")
+            for _ in range(10):
+                r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_q, json={"password": "mala"})
+            check(r.status_code == 400, "10 claves malas al activar → 400 cada una")
+            r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_q, json={"password": "ClaveQ1234"})
+            check(r.status_code == 429 and r.json()["detail"]["code"] == "too_many_attempts",
+                  f"la siguiente → 429 aunque la clave sea la buena (got {r.status_code})")
+            r = c.post(f"{BASE}/auth/login", json={"username": "573009990222", "password": "ClaveQ1234"})
+            check(r.status_code == 429, f"y el login de esa cuenta también queda frenado (got {r.status_code})")
+            r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": "NuevaA1234"})
+            check(r.status_code == 200, "otro jugador no se ve afectado")
+
             cleanup_users()
             check(psql(f"SELECT count(*) FROM passkey_credentials WHERE user_id={p_a}") == "0",
                   "borrar el usuario borra sus passkeys (ON DELETE CASCADE)")
