@@ -342,12 +342,13 @@ async def get_weekly_distribution(
             ).order_by(models.DistributionRule.priority))).scalars().all()
 
             if percent_rules:
-                for r in percent_rules:
-                    amount = remaining_pool * (r.value / 100)
+                percents = services.partner_percents([r.value for r in percent_rules])
+                for r, pct in zip(percent_rules, percents):
+                    amount = remaining_pool * (pct / 100)
                     distribution.append({
                         "name": r.name,
                         "total": int(amount),
-                        "percent": r.value,
+                        "percent": pct,
                         "type": "PARTNER",
                         "rule_id": r.id,
                     })

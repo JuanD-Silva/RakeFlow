@@ -40,6 +40,7 @@ AUTONOMOS = [
     "test_pr11_highlight.py", "test_pr8_retention.py", "test_rate_limit_ip.py", "test_security_hotfix.py",
     "test_self_register.py", "test_session_dealer_payments.py", "test_session_rake_summary.py",
     "test_subscription_ledger.py", "test_tournament_seating.py", "test_verify_flow.py",
+    "test_reparto_socios.py",
     "e2e_delete_torneo.py", "e2e_preinscripcion.py",
 ]
 # Esperan un backend ya corriendo en :8010.

@@ -561,6 +561,11 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
     )
     rules = (await db.execute(stmt_rules)).scalars().all()
 
+    # El formato (0-100 o fracción) se decide con todas las reglas de socios juntas.
+    partner_rules = [r for r in rules if r.rule_type == models.RuleType.PERCENTAGE]
+    partner_pct = dict(zip((r.id for r in partner_rules),
+                           services.partner_percents([r.value for r in partner_rules])))
+
     if rules:
         for rule in rules:
             if cash_remaining <= 0: break
@@ -598,7 +603,7 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
 
             # --- LÓGICA DE REGLA PORCENTUAL (SOCIOS) ---
             elif rule.rule_type == models.RuleType.PERCENTAGE:
-                percentage = Decimal(str(rule.value)) / Decimal(100) if rule.value > 1 else Decimal(str(rule.value))
+                percentage = Decimal(str(partner_pct[rule.id])) / Decimal(100)
                 amount_to_pay = min(calculation_base * percentage, cash_remaining)
                 final_partner_profit += amount_to_pay
 
