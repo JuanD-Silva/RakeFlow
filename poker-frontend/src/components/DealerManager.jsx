@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { dealerService } from '../api/services';
 import { useAuth } from '../context/AuthContext';
 import { PlusIcon, PencilSquareIcon, CheckIcon, XMarkIcon } from '@heroicons/react/24/outline';
@@ -20,6 +20,9 @@ export default function DealerManager() {
   const [draft, setDraft] = useState({});
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [existsNotice, setExistsNotice] = useState(null);  // se intentó crear uno que ya existía
+  const formRef = useRef(null);
   const [invitingId, setInvitingId] = useState(null);
   const [invitePhone, setInvitePhone] = useState("");
   const [inviteError, setInviteError] = useState(null);
@@ -42,7 +45,14 @@ export default function DealerManager() {
 
   useEffect(() => { load(); }, []);
 
+  // La edición se abre en la fila del dealer, que puede quedar fuera de la pantalla.
+  useEffect(() => {
+    if (existsNotice && !loading) formRef.current?.scrollIntoView({ block: 'center' });
+  }, [existsNotice, loading]);
+
   const startEdit = (dealer) => {
+    setExistsNotice(null);
+    setCreating(false);
     setEditingId(dealer.id);
     setDraft({
       name: dealer.name,
@@ -55,6 +65,7 @@ export default function DealerManager() {
   };
 
   const startCreate = () => {
+    setExistsNotice(null);
     setCreating(true);
     setEditingId(null);
     setDraft({ name: "", hourly_rate_cop: "", rake_pct: "", tournament_hourly_rate_cop: "", is_active: true });
@@ -62,6 +73,7 @@ export default function DealerManager() {
   };
 
   const cancel = () => {
+    setExistsNotice(null);
     setEditingId(null);
     setCreating(false);
     setDraft({});
@@ -78,8 +90,17 @@ export default function DealerManager() {
       tournament_hourly_rate_cop: parseFloat(draft.tournament_hourly_rate_cop) || 0,
     };
     try {
+      setSaving(true);
       if (creating) {
-        await dealerService.create(payload);
+        const dealer = await dealerService.create(payload);
+        if (dealer.already_existed) {
+          // No se guardó nada: se abre la edición con las tarifas que tiene, no con las escritas.
+          setDealers((prev) => (prev.some((d) => d.id === dealer.id) ? prev : [...prev, dealer]));
+          startEdit(dealer);
+          setExistsNotice(`${dealer.name} ya existe. Sus tarifas no cambiaron. Edítalas aquí si lo necesitas.`);
+          load();
+          return;
+        }
       } else {
         await dealerService.update(editingId, { ...payload, is_active: draft.is_active });
       }
@@ -87,6 +108,8 @@ export default function DealerManager() {
       load();
     } catch (err) {
       setError(err.response?.data?.detail || "Error guardando el dealer.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -151,7 +174,12 @@ export default function DealerManager() {
   };
 
   const editForm = (
-    <div className="bg-gray-900/60 border border-amber-500/30 rounded-xl p-4 space-y-3">
+    <div ref={formRef} className="bg-gray-900/60 border border-amber-500/30 rounded-xl p-4 space-y-3">
+      {existsNotice && (
+        <p role="status" className="text-amber-200 text-sm bg-amber-500/10 border border-amber-500/50 rounded-lg px-3 py-2 break-words">
+          {existsNotice}
+        </p>
+      )}
       <input
         type="text"
         value={draft.name || ""}
@@ -200,7 +228,7 @@ export default function DealerManager() {
       </div>
       {error && <p className="text-red-400 text-xs">{error}</p>}
       <div className="flex gap-2">
-        <button onClick={save} className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-bold py-2 rounded-lg text-xs uppercase flex items-center justify-center gap-1">
+        <button onClick={save} disabled={saving} className="flex-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold py-2 rounded-lg text-xs uppercase flex items-center justify-center gap-1">
           <CheckIcon className="w-4 h-4" /> Guardar
         </button>
         <button onClick={cancel} className="flex-1 bg-gray-700 hover:bg-gray-600 text-gray-300 font-bold py-2 rounded-lg text-xs uppercase flex items-center justify-center gap-1">

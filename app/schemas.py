@@ -155,6 +155,10 @@ class DealerResponse(BaseSchema):
     invitation_pending: bool = False       # True si tiene cuenta pero aún no aceptó (sin password)
     created_at: Optional[datetime] = None
 
+class DealerCreateResponse(DealerResponse):
+    # True: ya había uno activo con ese nombre; se devuelve ese y NO se guardó lo enviado.
+    already_existed: bool = False
+
 class DealerShiftStart(BaseModel):
     dealer_id: int
     force: bool = False

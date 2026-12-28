@@ -1,6 +1,7 @@
 import { fmtTime } from '../utils/formatters';
 import { useState, useEffect, useRef } from 'react';
 import { dealerService } from '../api/services';
+import DealerExistsNotice from './DealerExistsNotice';
 import {
   UserIcon,
   MagnifyingGlassIcon,
@@ -52,6 +53,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
   const [loadingDealers, setLoadingDealers] = useState(true);
   const [error, setError] = useState(null);
   const [forceConfirm, setForceConfirm] = useState(null); // detail del 409 dealer en otra mesa
+  const [existingDealer, setExistingDealer] = useState(null); // ya existía con otras tarifas
   // Cortes de rake ya declarados en este turno (solo modo declare): el ritmo
   // del rake por tramo, leído de la auditoría. null = cargando/no aplica.
   const [declares, setDeclares] = useState(null);
@@ -122,7 +124,9 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
     setShowDropdown(false);
   };
 
-  const submit = async (force = false) => {
+  // confirmedDealerId: el dealer que ya existía y el usuario aceptó usar.
+  const submit = async (force = false, confirmedDealerId = null) => {
+    setExistingDealer(null);
     setError(null);
     setForceConfirm(null);
 
@@ -130,19 +134,27 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
 
     try {
       setLoading(true);
+      if (confirmedDealerId) finalDealerId = confirmedDealerId;
 
       // Crear dealer nuevo si corresponde
-      if (needsDealer && isCreatingNew) {
+      if (needsDealer && isCreatingNew && !confirmedDealerId) {
         if (!newName.trim()) {
           setError("El nombre del dealer es obligatorio.");
           setLoading(false);
           return;
         }
-        const created = await dealerService.create({
+        const typed = {
           name: newName.trim(),
           hourly_rate_cop: parseFloat(newRate) || 0,
           rake_pct: parseFloat(newPct) || 0,
-        });
+        };
+        const created = await dealerService.create(typed);
+        // El turno copia las tarifas GUARDADAS: si no son las escritas, se confirma antes de
+        // tocar turnos. Si coinciden no se pregunta (p. ej. al reintentar uno recién creado).
+        if (created.hourly_rate_cop !== typed.hourly_rate_cop || created.rake_pct !== typed.rake_pct) {
+          setExistingDealer(created);
+          return;
+        }
         finalDealerId = created.id;
       }
 
@@ -188,6 +200,13 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
     }
   };
 
+  // Queda seleccionado como si se hubiera buscado: los reintentos ya no vuelven a crear.
+  const acceptExisting = () => {
+    handleSelectDealer(existingDealer);
+    setIsCreatingNew(false);
+    submit(false, existingDealer.id);
+  };
+
   const titles = {
     start: { btn: "Iniciar Turno", color: "bg-amber-600 hover:bg-amber-500" },
     change: { btn: "Cambiar Dealer", color: "bg-amber-600 hover:bg-amber-500" },
@@ -202,6 +221,14 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
           <ExclamationTriangleIcon className="w-5 h-5 text-red-500 shrink-0" />
           <span>{error}</span>
         </div>
+      )}
+
+      {existingDealer && (
+        <DealerExistsNotice
+          dealer={existingDealer}
+          onUse={acceptExisting}
+          onBack={() => setExistingDealer(null)}
+        />
       )}
 
       {/* Confirmación force: dealer con turno abierto en otra mesa */}
@@ -291,6 +318,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
             <button
               type="button"
               onClick={() => {
+                setExistingDealer(null);
                 setIsCreatingNew(!isCreatingNew);
                 setDealerId("");
                 setSearchTerm("");
@@ -394,7 +422,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
       <button
         type="button"
         onClick={() => submit(false)}
-        disabled={loading || !!forceConfirm}
+        disabled={loading || !!forceConfirm || !!existingDealer}
         className={`w-full ${titles[mode].color} disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-4 rounded-xl text-sm uppercase tracking-wider transition-all active:scale-[0.98] shadow-lg`}
       >
         {loading ? "Procesando..." : titles[mode].btn}
