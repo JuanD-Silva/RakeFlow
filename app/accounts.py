@@ -25,6 +25,8 @@ invita. Un club puede emitir un código contra cualquier número. Por eso:
   marca de la clave de cada una. my-accounts y switch-account NO pueden salirse
   de ese set (ni listar cuentas ajenas del mismo número, ni saltar a ellas), y
   solo cuentan las cuentas cuya marca coincide con su clave ACTUAL.
+- La misma marca decide si la sesión sigue abierta (session_is_current): al
+  cambiar la clave de una cuenta se cierran sus sesiones anteriores.
 """
 import hashlib
 import hmac
@@ -35,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from . import auth_utils, models, phone_verify
+from .audit import AuditAction
 
 # El token de selección solo sirve para elegir cuenta tras validar la clave.
 # Vida corta: es un paso intermedio del login, no una sesión.
@@ -220,6 +223,39 @@ async def accounts_still_open(db: AsyncSession, marks: dict | None) -> list[mode
         ).order_by(models.User.club_id, models.User.id)
     )).scalars().all()
     return [u for u in users if hmac.compare_digest(_mark(u), marks[str(u.id)])]
+
+
+async def session_is_current(db: AsyncSession, user: models.User, claims: dict) -> bool:
+    """¿La sesión se abrió con la clave ACTUAL de su cuenta?
+
+    Con marcas alcanza con comparar, sin consultar nada: `user` ya está cargado.
+    Sin marcas (tokens anteriores a este control, duran como mucho 30 días) se
+    compara cuándo se emitió con el último cambio de acceso que quedó anotado:
+    - invitación o reset hechos por el club: users.invitation_sent_at. Mientras
+      la cuenta está pendiente no hay login, así que toda sesión legítima es
+      posterior a esa fecha.
+    - el dueño que restablece su clave por correo: no deja fecha en su fila, sí
+      en audit_logs. Es la única consulta extra, solo para esas sesiones, y
+      desaparece cuando venzan."""
+    marks = claims.get("marks")
+    if marks:
+        return hmac.compare_digest(_mark(user), marks.get(str(user.id), ""))
+    if not claims.get("exp"):
+        return False
+    issued_at = (datetime.utcfromtimestamp(claims["exp"])
+                 - timedelta(minutes=auth_utils.ACCESS_TOKEN_EXPIRE_MINUTES))
+    if user.invitation_sent_at and issued_at < user.invitation_sent_at:
+        return False
+    if user.role == models.UserRole.OWNER:
+        reset = (await db.execute(
+            select(models.AuditLog.id).where(
+                models.AuditLog.club_id == user.club_id,
+                models.AuditLog.action == AuditAction.PASSWORD_RESET,
+                models.AuditLog.created_at > issued_at,
+            ).limit(1)
+        )).scalars().first()
+        return reset is None
+    return True
 
 
 def create_select_token(phone: str, users: list[models.User]) -> str:
