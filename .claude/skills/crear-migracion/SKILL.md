@@ -16,13 +16,13 @@ Por eso:
 
 ## Pasos
 
-1. **Genera el archivo** (NO uses `--autogenerate`, produce SQL no idempotente):
+1. **Busca el head actual**:
    ```bash
-   ./venv/bin/alembic revision -m "descripcion corta"
+   ./venv/bin/alembic heads
    ```
-   Esto crea `alembic/versions/<hash>_descripcion_corta.py` con el `down_revision` ya encadenado al head actual.
+   No generes el archivo con `alembic revision`: el hook `protect-paths.py` bloquea editar migraciones que ya existen, y la plantilla quedaría vacía sin poder completarla. Tampoco uses `--autogenerate` (SQL no idempotente).
 
-2. **Escribe `upgrade()` y `downgrade()` con SQL manual idempotente** usando `op.execute(...)`. El patrón de todas las migraciones del repo (ver [i9d0e1f2g3h4_subscription_price.py](alembic/versions/i9d0e1f2g3h4_subscription_price.py)):
+2. **Crea `alembic/versions/<revision>_descripcion_corta.py` completo, de una sola vez**, con un `revision` nuevo de 12 caracteres, `down_revision` igual al head del paso 1, y `upgrade()` y `downgrade()` con SQL manual idempotente usando `op.execute(...)`. El patrón de todas las migraciones del repo (ver [i9d0e1f2g3h4_subscription_price.py](alembic/versions/i9d0e1f2g3h4_subscription_price.py)):
 
    ```python
    def upgrade() -> None:

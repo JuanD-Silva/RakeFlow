@@ -13,22 +13,23 @@ RakeFlow es multi-tenant por `club_id`. **No hay row-level security**: el aislam
 El tenant se resuelve siempre vía dependencia, nunca desde el request:
 - `current_club = Depends(get_current_club)` → `current_club.id`
 - `current_user = Depends(get_current_user)` / `require_role([...])` → `current_user.club_id`
+- Capa pública sin login (`app/routers/public.py`): el club o la mesa salen de un token imposible de adivinar (`_get_club_by_token`, `_get_open_session_by_token`).
 
 ## Qué revisar (checklist)
 
-Enfócate en archivos `app/routers/*.py`, `app/services.py`, `app/analytics.py` y cualquier query nueva/modificada.
+Enfócate en archivos `app/routers/*.py`, `app/services.py`, `app/player_stats.py`, `app/dealer_view.py`, `app/tournament_prereg.py`, `app/accounts.py` y cualquier query nueva/modificada.
 
-1. **Toda lectura filtra por club.** Cada `select(Model)` sobre tablas tenant-scoped (`Player`, `Session`, `Transaction`, `DistributionRule`, `Tournament`, `TournamentPlayer`, `AuditLog`, `User`) debe tener `.where(Model.club_id == current_club.id)` o un join equivalente al club. Patrón correcto: [players.py:55](app/routers/players.py#L55). Para tablas hijas que no tienen `club_id` directo (ej. `Transaction` vía `Session`), el filtro va por el join a la tabla padre: [transactions.py:41](app/routers/transactions.py#L41).
-2. **Todo create/update asigna club desde el server.** `club_id=current_club.id`, NUNCA `club_id=payload.club_id`. Patrón correcto: [players.py:40](app/routers/players.py#L40), [config.py:115](app/routers/config.py#L115).
-3. **Endpoints de detalle/mutación re-chequean ownership.** Un `GET/PUT/DELETE /algo/{id}` debe verificar que el recurso pertenece al club antes de devolver o mutar. Patrón correcto: [transactions.py:174](app/routers/transactions.py#L174) (`if tx.session.club_id != current_club.id: raise 403/404`). Un `select(...).where(id == x)` sin chequeo de club es un BLOCKER.
-4. **Borrados en cascada acotados al club.** Patrón correcto: [auth.py:263-272](app/routers/auth.py#L263-L272). Un `delete(Model)` sin `.where(club_id...)` borraría datos de todos los clubes — BLOCKER.
-5. **Dependencias presentes.** Cada endpoint que toca datos tiene `Depends(get_current_club)` o `Depends(require_role([...]))`. Un endpoint sin ninguna = BLOCKER.
+1. **Toda lectura filtra por club.** Cada `select(Model)` sobre un modelo con `club_id` (lista al día: `grep -n "^class \|club_id = " app/models.py`) debe tener `.where(Model.club_id == current_club.id)` o un join equivalente al club. Patrón correcto: `create_player` en [players.py](app/routers/players.py). `Transaction`, `TournamentPlayer` y `FinancialDistribution` NO tienen `club_id`: el filtro va por la tabla padre (sesión, torneo o jugador). El SQL crudo con `text()` cumple la misma regla con `club_id = :cid`: patrón en `open_cash_tables` de [public.py](app/routers/public.py).
+2. **Todo create/update asigna club desde el server.** `club_id=current_club.id`, NUNCA `club_id=payload.club_id`. Patrón correcto: `create_player` en [players.py](app/routers/players.py), `update_distribution_rules` en [config.py](app/routers/config.py). Los demás ids del payload (`player_id`, `session_id`...) también se validan contra el club: `assert_player_in_club` en [transactions.py](app/routers/transactions.py).
+3. **Endpoints de detalle/mutación re-chequean ownership.** Un `GET/PUT/DELETE /algo/{id}` debe verificar que el recurso pertenece al club antes de devolver o mutar. Patrón correcto: `update_transaction` en [transactions.py](app/routers/transactions.py) (`if tx.session.club_id != current_club.id: raise 404`) y `_get_owned_tournament` en [tournaments.py](app/routers/tournaments.py). Un `select(...).where(id == x)` sin chequeo de club es un BLOCKER.
+4. **Borrados en cascada acotados al club.** Patrón correcto: `delete_my_account` en [auth.py](app/routers/auth.py). Un `delete(Model)` sin acotar por club, o por un padre ya verificado como del club, puede borrar datos de otros — BLOCKER.
+5. **Dependencias presentes.** Cada endpoint que toca datos tiene `Depends(get_current_club)`, `Depends(get_current_user)` o `Depends(require_role([...]))`. Ojo: `get_current_club` rechaza a DEALER y PLAYER; `get_current_user` y `require_role` no lo hacen por sí solos. Sin ninguna = BLOCKER, salvo estas excepciones: registro, login y recuperación en `auth.py`; activaciones e invitaciones por token o código; `public.py` (token del recurso, y sin plata de jugadores); webhook de Wompi (firma); crons internos (`X-Internal-Token`).
 
 ## Cómo trabajar
 
 1. `git diff` para ver qué cambió (o revisa los archivos indicados).
 2. Para cada query/endpoint tocado, recorre el checklist.
-3. Usa `grep` para confirmar patrones (ej. `grep -n "select(models" <file>` y verifica el `.where`).
+3. Usa `grep` para confirmar patrones (ej. `grep -n "select(models\|text(\|delete(models" <file>` y verifica el filtro de club).
 
 ## Formato de salida
 

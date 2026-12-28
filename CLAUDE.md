@@ -22,15 +22,17 @@ Multi-tenant via `club_id` on most tables. Hierarchy: Club -> Users/Players/Sess
 
 ### Backend
 ```bash
-# Start backend (requires DATABASE_URL env var)
+# Start backend (requires DATABASE_URL and SECRET_KEY env vars)
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
-# Database: local Postgres via Docker
+# Database: local Postgres via Docker (host port 5433)
 docker-compose up -d
 
-# Alembic migrations
-alembic revision --autogenerate -m "description"
+# Alembic migrations: hand-written idempotent SQL, never --autogenerate (see /crear-migracion)
 alembic upgrade head
+
+# Tests: standalone scripts, no pytest and no CI on PRs. Read the header before running one
+python scripts/test_rebalance_min5.py
 ```
 
 ### Frontend
@@ -44,30 +46,54 @@ npm run lint     # ESLint
 
 ## Backend Structure
 
-- `app/routers/` — Route modules: auth, players, sessions, transactions, stats, config, tournaments, history
+- `app/routers/` — Route modules. Club operation: auth, users, players, sessions, transactions, tournaments, blind_templates, dealers, config. Money and reporting: payments (Wompi), stats, history, reports, audit. Own panels: dealer_self (`/dealer`), player_self (`/player`), push. No login: public (`/public`)
 - `app/models.py` — All SQLAlchemy models and enums
 - `app/schemas.py` — Pydantic request/response schemas
-- `app/services.py` — Business logic (financial calculations, distributions)
+- `app/services.py` — Shared money calculations (dealer shift pay, tournament pot and rake, jackpot). Rake distribution itself lives in `routers/sessions.py` (session close) and `routers/stats.py` (weekly)
+- `app/player_stats.py` — Player rankings, investment, badges and streaks
+- `app/subscription_ledger.py`, `app/subscription_renewals.py`, `app/payments_wompi.py` — Club subscription billing
 - `app/database.py` — Async engine setup, session factory, `get_db` dependency
 - `app/dependencies.py` — Auth/permission dependencies
 - `app/auth_utils.py` — JWT creation, password hashing
 
 ## Frontend Structure
 
-- `poker-frontend/src/App.jsx` — Router and auth guard. Views: game, history, finance, ranking.
+- `poker-frontend/src/App.jsx` — Router and auth guard. Dashboard views: game, history, finance, ranking, players, crecimiento, team, config.
 - `poker-frontend/src/api/axios.js` — Axios instance with auth interceptor (BASE_URL defaults to localhost:8000)
 - `poker-frontend/src/api/services.js` — API service functions
-- `poker-frontend/src/pages/` — Login, Register, Setup
-- `poker-frontend/src/components/` — Main UI: GameControl (live session), TransactionManager, Dashboard, TournamentPlayerTable, WeeklyReport, etc.
+- `poker-frontend/src/pages/` — Routed pages: landing, auth, setup, subscription, public club/tournament/TV pages, dealer and player workspaces
+- `poker-frontend/src/components/` — Main UI: GameControl (live session), TransactionManager, KPIDashboard, TournamentPlayerTable, WeeklyReport, etc.
 
 ## Environment Variables
 
-- `DATABASE_URL` — PostgreSQL connection string (required). The app auto-converts `postgres://` to `postgresql+asyncpg://`.
+- `DATABASE_URL` — PostgreSQL connection string (required). The app converts `postgres://` and `postgresql://` to `postgresql+asyncpg://`; `alembic/env.py` only converts `postgresql://`.
+- `SECRET_KEY` — JWT signing key (required; the app fails to start without it).
+- `ALLOWED_ORIGINS` — Comma-separated CORS origins. Without it only localhost is allowed.
+- `VITE_API_URL` — Backend URL for the frontend.
+- Integrations: `WOMPI_*` (payments), `RESEND_*` and `FRONTEND_URL` (email and links), `TWILIO_*` (phone verification), `VAPID_*` (push), `SENTRY_*`, `INTERNAL_CRON_TOKEN` (cron endpoints).
 
 ## Important Notes
 
 - Tables are auto-created on startup via `metadata.create_all` (in addition to Alembic migrations).
-- CORS is currently set to allow all origins (`"*"`).
-- The SECRET_KEY in `auth_utils.py` is hardcoded — should be an env var in production.
+- Merging to `main` deploys to production and runs `alembic upgrade head` on the live database (`Procfile`). Never merge without Juan David's approval.
+- CORS origins come from `ALLOWED_ORIGINS` (`app/main.py`).
+- `SECRET_KEY` is read from the environment (`app/auth_utils.py`); never hardcode it.
 - All database operations are async (AsyncSession). Use `await` with all DB calls.
 - The frontend uses conditional rendering (not nested routes) to switch between views in the dashboard.
+
+## Agentes y skills: cuándo usar cada uno
+
+La sesión principal coordina. Antes de abrir o actualizar un PR, mira el diff y lanza lo que corresponda:
+
+| Si el cambio toca... | Usa |
+|---|---|
+| Endpoints, queries (ORM o `text()`), `app/dependencies.py` o la capa pública | Agente `tenant-isolation-reviewer` |
+| Plata: torneos, transacciones, cierre de caja, reparto, pago a dealers, suscripciones Wompi, o su cálculo en el frontend | Agente `financial-integrity-reviewer` |
+| Ambas cosas | Los dos en paralelo, sobre el mismo diff |
+| El schema de la DB | Skill `/crear-migracion`. Solo la invoca Juan David: pídesela, no escribas la migración por tu cuenta |
+| Solo textos, estilos o documentación | Ninguno |
+
+- Un BLOCKER se corrige y se vuelve a pasar ese mismo revisor. Los WARN que no se corrijan van en la descripción del PR.
+- Los revisores solo informan: los cambios los hace la sesión principal.
+- Flujo: rama, PR, revisores, aprobación de Juan David, merge y, cuando termine el deploy, skill `smoke-prod`.
+- Los hooks corren solos: `protect-paths.py` bloquea editar `.env`, lockfiles y migraciones existentes; `validate-file.py` revisa cada `.py`, `.js` o `.jsx` editado. Si un hook bloquea algo, no lo esquives por Bash.

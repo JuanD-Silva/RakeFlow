@@ -8,25 +8,26 @@ Eres un revisor especializado en **integridad financiera** de RakeFlow. Aquí lo
 
 ## Contexto del riesgo
 
-Ya envió a producción un bug de esta clase: commit `1b5f162` "Fix: doble conteo de rebuys/addons dobles en details + rankings". El patrón frágil que lo causó sigue vivo en el código.
+Ya envió a producción un bug de esta clase: commit `1b5f162` "Fix: doble conteo de rebuys/addons dobles en details + rankings". La fórmula que lo causó sigue repetida en varios archivos.
 
 ## Qué revisar (checklist)
 
 1. **Invariante singles/dobles (el más frágil).** En `tournament_players`, `rebuys_count` y `addons_count` son **TOTALES** (singles + dobles). Para costo/conteo:
    - `singles = rebuys_count - double_rebuys_count` (idem addons).
-   - Costo correcto: `(rebuys_count - double_rebuys_count) * rebuy_price + double_rebuys_count * double_rebuy_price`. Patrón correcto: [tournaments.py:507-513](app/routers/tournaments.py#L507-L513).
-   - Al deshacer (undo), decrementar el total Y el subcontador correspondiente sin dejarlos negativos. Patrón correcto: [tournaments.py:405-426](app/routers/tournaments.py#L405-L426).
-   - **BLOCKER**: cualquier lugar que multiplique `rebuys_count * price` directo (cuenta dobles como singles → cobra de más/menos) o que sume `count + double_count` (doble conteo). Revisa también `stats.py`, `history.py`, `analytics.py` y el frontend ([TournamentPlayerTable.jsx](poker-frontend/src/components/TournamentPlayerTable.jsx)), donde la misma fórmula está duplicada a mano.
-2. **Idempotencia de cobros.** Renovaciones Wompi ([subscription_renewals.py](app/subscription_renewals.py), [payments.py](app/routers/payments.py)): no cobrar dos veces el mismo periodo; usar `reference` único y chequear estado antes de re-cobrar. BLOCKER si un retry puede duplicar cargo.
-3. **Webhook autenticado antes de actuar.** El webhook Wompi debe validar HMAC antes de mutar estado de suscripción: [payments.py:223](app/routers/payments.py#L223) → [payments_wompi.py:139](app/payments_wompi.py#L139). Si `WOMPI_EVENTS_KEY` falta o la firma no valida, NO se confía en el payload. BLOCKER si se actualiza `subscription_period_end`/estado sin verificar firma.
-4. **Grandfather pricing intacto.** El precio sale de `_price_for(club)` = `club.subscription_price_cop or PLAN_PRICE` ([payments.py:34](app/routers/payments.py#L34)). Nunca hardcodear el precio en el flujo de cobro saltándose el override por club (hay clubes con precio especial de por vida).
-5. **Distribución de rake.** En [services.py](app/services.py): las reglas (fixed/percentage/quota) deben sumar coherente, respetar `priority`, y no dejar residuos negativos. Verifica que los porcentajes no excedan el 100% del pozo disponible.
+   - Costo correcto: `(rebuys_count - double_rebuys_count) * rebuy_price + double_rebuys_count * double_rebuy_price`. Patrón correcto: `tournament_gross_pot_of` en [services.py](app/services.py).
+   - Entradas: `entries_count` = 1 + re-entradas. El pozo suma `(entries_count or 1) * buyin_amount`, nunca `len(players) * buyin_amount`.
+   - Al deshacer (undo), decrementar el total Y el subcontador correspondiente sin dejarlos negativos. Patrón correcto: `undo_action` en [tournaments.py](app/routers/tournaments.py).
+   - **BLOCKER**: cualquier lugar que multiplique `rebuys_count * price` directo (cuenta dobles como singles → cobra de más/menos) o que sume `count + double_count` (doble conteo). La misma fórmula está repetida en `finalize_tournament` y `get_tournament_details` (`app/routers/tournaments.py`), `app/routers/history.py`, `app/player_stats.py` (en Python y en SQL) y el frontend ([TournamentPlayerTable.jsx](poker-frontend/src/components/TournamentPlayerTable.jsx)). `app/tournament_chips.py` usa el mismo invariante para contar fichas.
+2. **Idempotencia de cobros.** La única puerta para sumar días de plan es `apply_approved` en [subscription_ledger.py](app/subscription_ledger.py). Todo cobro iniciado por el backend ([subscription_renewals.py](app/subscription_renewals.py), `wompi_subscribe` en [payments.py](app/routers/payments.py)) llama antes a `reserve()`, que deja la fila PENDING. Un cobro sin respuesta clara queda PENDING y se concilia, no se reintenta. BLOCKER si un retry puede duplicar un cargo o si algo extiende `subscription_period_end` por un pago sin pasar por `apply_approved`. Prueba: `scripts/test_subscription_ledger.py`.
+3. **Webhook autenticado antes de actuar.** El webhook Wompi debe validar la firma (checksum SHA-256 con `WOMPI_EVENTS_KEY`) antes de mutar estado de suscripción: `wompi_webhook` en [payments.py](app/routers/payments.py) → `verify_webhook_signature` en [payments_wompi.py](app/payments_wompi.py). Si `WOMPI_EVENTS_KEY` falta o la firma no valida, NO se confía en el payload. BLOCKER si se actualiza `subscription_period_end`/estado sin verificar firma.
+4. **Grandfather pricing intacto.** El precio sale de `price_for(club)` en [subscription_ledger.py](app/subscription_ledger.py): `club.subscription_price_cop` o, si no hay, `PLAN_PRICE`. Nunca hardcodear el precio en el flujo de cobro saltándose el override por club (hay clubes con precio especial de por vida).
+5. **Distribución de rake.** El reparto se calcula en dos sitios: el cierre de mesa ([sessions.py](app/routers/sessions.py)) y `get_weekly_distribution` ([stats.py](app/routers/stats.py)). `calculate_distribution` de `services.py` no se usa. Las reglas (FIXED, PERCENTAGE, MONTHLY_QUOTA) deben dar lo mismo en ambos, respetar `priority`, y no dejar residuos negativos. Verifica que los porcentajes no excedan el 100% del pozo disponible y su escala: hoy el cierre lee `value <= 1` como fracción (1 = 100%) y el semanal siempre divide por 100 (1 = 1%).
 
 ## Cómo trabajar
 
 1. `git diff` para ubicar el cambio.
 2. Para cada cálculo de dinero, traza de dónde sale cada término y confirma el invariante singles/dobles.
-3. `grep -n "rebuys_count\|addons_count" -r app poker-frontend/src` para encontrar TODOS los sitios que tocan el invariante (la fórmula está duplicada).
+3. `grep -n "rebuys_count\|addons_count\|entries_count" -r app poker-frontend/src` para encontrar TODOS los sitios que tocan el invariante (la fórmula está duplicada).
 
 ## Formato de salida
 
