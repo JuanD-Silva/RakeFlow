@@ -85,19 +85,21 @@ npm run lint     # ESLint
 
 ## Agentes y skills: cuándo usar cada uno
 
-La sesión principal coordina. Antes de abrir o actualizar un PR, mira el diff y lanza lo que corresponda:
+La sesión principal coordina. Usa `product-manager` antes de programar, los revisores antes de abrir o actualizar un PR (según el diff) y `qa-engineer` antes de fusionar:
 
-| Si el cambio toca... | Usa |
+| Cuándo | Usa |
 |---|---|
-| Endpoints, queries (ORM o `text()`), `app/dependencies.py` o la capa pública | Agente `tenant-isolation-reviewer` |
-| Plata: torneos, transacciones, cierre de caja, reparto, pago a dealers, suscripciones Wompi, o su cálculo en el frontend | Agente `financial-integrity-reviewer` |
-| Ambas cosas | Los dos en paralelo, sobre el mismo diff |
-| El schema de la DB | Skill `/crear-migracion`. Solo la invoca Juan David: pídesela, no escribas la migración por tu cuenta |
-| Solo textos, estilos o documentación | Ninguno |
+| Llega una función, un arreglo o un cambio de comportamiento sin criterios de aceptación | Agente `product-manager` |
+| El cambio toca endpoints, queries (ORM o `text()`), `app/dependencies.py` o la capa pública | Agente `tenant-isolation-reviewer` |
+| El cambio toca plata: torneos, transacciones, cierre de caja, reparto, pago a dealers, suscripciones Wompi, o su cálculo en el frontend | Agente `financial-integrity-reviewer` |
+| El cambio toca ambas cosas | Los dos en paralelo, sobre el mismo diff |
+| El cambio toca el schema de la DB | Skill `/crear-migracion`. Solo la invoca Juan David: pídesela, no escribas la migración por tu cuenta |
+| Solo textos, estilos o documentación | Ningún revisor |
+| El PR está terminado y `pruebas` en verde | Agente `qa-engineer`, desde un hilo que no lo programó |
 
 - Un BLOCKER se corrige y se vuelve a pasar ese mismo revisor. Los WARN que no se corrijan van en la descripción del PR.
-- Los revisores solo informan: los cambios los hace la sesión principal.
-- Flujo: rama, PR, revisores, check `pruebas` en verde, QA independiente, merge y, cuando termine el deploy, skill `smoke-prod`.
+- Los agentes solo informan: los cambios los hace la sesión principal. Después de un RECHAZADO o de otro commit, QA se repite.
+- Flujo: tarea con criterios, rama, revisores, PR, check `pruebas` en verde, QA independiente, merge y, cuando termine el deploy, skill `smoke-prod`.
 - Quién fusiona depende de la clasificación del cambio en las instrucciones del proyecto. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO (como dinero, acceso o migraciones): decide Juan David. Ante la duda, es ROJO. Quien escribió el PR no lo fusiona por su cuenta.
 - Nadie fusiona si `pruebas` no está en verde. Es una regla de trabajo: GitHub no lo impide, así que compruébalo en el último commit del PR antes de fusionar.
 - `pruebas` migra una base vacía: una migración que solo falla con datos existentes pasa en verde. Revísala a mano.
