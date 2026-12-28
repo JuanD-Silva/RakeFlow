@@ -658,8 +658,7 @@ async def activate_player(
 
     # Token con uids = esta cuenta + las hermanas que la misma clave abre, para
     # que el switcher funcione apenas activás una 2da cuenta.
-    uids = [user.id] + [u.id for u in hermanas]
-    access_token = accounts.token_for(user, club, uids)
+    access_token = accounts.token_for(user, club, [user] + hermanas)
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -815,7 +814,7 @@ async def self_register_player(
     )
     await db.commit()
 
-    access_token = accounts.token_for(user, club, [user.id])
+    access_token = accounts.token_for(user, club)
     return {
         "access_token": access_token,
         "token_type": "bearer",

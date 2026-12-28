@@ -21,10 +21,13 @@ invita. Un club puede emitir un código contra cualquier número. Por eso:
 - Lo que agrupa las cuentas de una persona en el selector es LA CLAVE, no el
   teléfono: el login prueba la clave contra cada cuenta de ese número y solo
   ofrece las que abre. Quien reusa su clave habitual al activar ve todas juntas.
-- El access_token lleva `uids` = las cuentas que esa clave abrió. my-accounts y
-  switch-account NO pueden salirse de ese set (ni listar cuentas ajenas del
-  mismo número, ni saltar a ellas).
+- El access_token lleva `uids` = las cuentas que esa clave abrió, y `marks` = una
+  marca de la clave de cada una. my-accounts y switch-account NO pueden salirse
+  de ese set (ni listar cuentas ajenas del mismo número, ni saltar a ellas), y
+  solo cuentan las cuentas cuya marca coincide con su clave ACTUAL.
 """
+import hashlib
+import hmac
 from datetime import datetime, timedelta
 
 from jose import JWTError, jwt
@@ -191,12 +194,40 @@ async def phone_taken_by_other(db: AsyncSession, phone: str, club_id: int,
     return other is not None and other != own_user_id
 
 
-def create_select_token(phone: str, user_ids: list[int]) -> str:
-    """Token efímero del paso 'elegí con qué cuenta entrás'. Lleva los ids
-    permitidos: nadie puede canjearlo por una cuenta que no sea suya."""
+def _mark(user: models.User) -> str:
+    """Marca de la clave actual de la cuenta. Cambia cada vez que se escribe una
+    clave (el hash lleva sal nueva, aunque se repita la clave). Va con HMAC
+    porque el contenido de un JWT lo puede leer quien lo tenga."""
+    msg = f"rf-account|{user.id}|{user.hashed_password}".encode()
+    return hmac.new(auth_utils.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def marks_for(users: list[models.User]) -> dict[str, str]:
+    """{user_id: marca}. Las llaves son texto porque viajan en JSON."""
+    return {str(u.id): _mark(u) for u in users}
+
+
+async def accounts_still_open(db: AsyncSession, marks: dict | None) -> list[models.User]:
+    """De las cuentas que abrió una sesión, las que HOY siguen activas y con la
+    misma clave. Sin marcas (tokens anteriores a este control) → ninguna."""
+    if not marks:
+        return []
+    users = (await db.execute(
+        select(models.User).where(
+            models.User.id.in_([int(uid) for uid in marks]),
+            models.User.is_active == True,  # noqa: E712
+            models.User.hashed_password.isnot(None),
+        ).order_by(models.User.club_id, models.User.id)
+    )).scalars().all()
+    return [u for u in users if hmac.compare_digest(_mark(u), marks[str(u.id)])]
+
+
+def create_select_token(phone: str, users: list[models.User]) -> str:
+    """Token efímero del paso 'elegí con qué cuenta entrás'. Lleva las cuentas
+    permitidas: nadie puede canjearlo por una cuenta que no sea suya."""
     expire = datetime.utcnow() + timedelta(minutes=SELECT_TOKEN_MINUTES)
     return jwt.encode(
-        {"purpose": "select", "phone": phone, "uids": user_ids, "exp": expire},
+        {"purpose": "select", "phone": phone, "marks": marks_for(users), "exp": expire},
         auth_utils.SECRET_KEY, algorithm=auth_utils.ALGORITHM,
     )
 
@@ -208,22 +239,25 @@ def decode_select_token(token: str) -> dict | None:
         payload = jwt.decode(token, auth_utils.SECRET_KEY, algorithms=[auth_utils.ALGORITHM])
     except JWTError:
         return None
-    if payload.get("purpose") != "select" or not payload.get("uids"):
+    if payload.get("purpose") != "select" or not payload.get("marks"):
         return None
     return payload
 
 
 def token_for(user: models.User, club: models.Club,
-              uids: list[int] | None = None) -> str:
+              opened: list[models.User] | None = None) -> str:
     """access_token de UNA cuenta concreta.
 
-    `uids` = las cuentas que la clave de esta sesión abrió. Viaja en el token y
-    es el ÚNICO set al que my-accounts/switch-account pueden referirse: sin él
-    (tokens viejos) la sesión no puede cambiar de cuenta, solo re-loguear."""
+    `opened` = las cuentas que la clave de esta sesión abrió. Viajan en el token
+    con su marca (`marks`) y son el ÚNICO set al que my-accounts/switch-account
+    pueden referirse: sin marcas (tokens viejos) la sesión sigue abierta pero no
+    puede cambiar de cuenta, solo re-loguear. `uids` lo lee el frontend."""
+    opened = opened or [user]
     return auth_utils.create_access_token({
         "sub": user.email or user.phone,
         "club_id": club.id,
         "user_id": user.id,
         "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-        "uids": uids or [user.id],
+        "uids": [u.id for u in opened],
+        "marks": marks_for(opened),
     })
