@@ -66,8 +66,8 @@ async def _get_expenses_in_range(db: AsyncSession, club_id: int, start: datetime
     """Gastos del rango: dealers y cortesías de las mesas cash + dealers de torneo.
 
     El rake de torneos suma al bruto, así que su costo de dealers tiene que restar
-    aquí: si no, el neto que se reparte a socios "olvida" esos turnos. Misma función
-    que usa /dealer-payments."""
+    aquí: si no, el neto que se reparte a socios "olvida" esos turnos. Misma fórmula
+    que /dealer-payments, que ubica los turnos en otro corte."""
     cash = (await db.execute(
         select(
             func.coalesce(func.sum(models.Session.dealer_cost + models.Session.courtesy_cost), 0)

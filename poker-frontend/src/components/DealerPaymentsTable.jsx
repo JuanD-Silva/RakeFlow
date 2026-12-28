@@ -207,6 +207,7 @@ export default function DealerPaymentsTable({ startISO, endISO }) {
         El "Pago club" (horas + % del rake) ya se descontó de la utilidad de socios al cerrar cada mesa.
         Liquidar solo registra que ya le entregaste la plata al dealer. Las propinas son del dealer.
         Los pagos cuentan en el periodo que liquidaste, no en el día que tocaste el botón.
+        Un turno de la noche puede salir aquí en un día o una semana distinta que en los egresos de Distribución: liquida lo que pide esta pestaña.
       </p>
 
       {liquidating && (
