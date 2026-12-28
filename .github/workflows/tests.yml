@@ -1,0 +1,41 @@
+name: Pruebas
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+# Solo lectura y sin secrets: este workflow no puede tocar producción.
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Instalar dependencias
+        run: |
+          python -m venv venv   # los scripts esperan ./venv/bin/uvicorn
+          venv/bin/pip install -q -r requirements.txt
+
+      - name: Postgres temporal (docker-compose, puerto 5433)
+        run: |
+          docker compose up -d db
+          # -h: durante la inicialización solo escucha en el socket, no en TCP
+          timeout 60 sh -c 'until docker exec poker_db pg_isready -q -h 127.0.0.1 -U poker_admin; do sleep 1; done'
+
+      - name: Migraciones y pruebas
+        run: venv/bin/python scripts/run_ci_tests.py

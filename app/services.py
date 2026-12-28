@@ -31,6 +31,21 @@ def shift_payment(hours: float, hourly_rate: float, rake_pct: float, declared_ra
     return shift_payment_breakdown(hours, hourly_rate, rake_pct, declared_rake)["club_payment"]
 
 
+def partner_percents(values) -> list[float]:
+    """Porcentajes de socios de UN club, siempre en escala 0-100 y en el mismo orden.
+
+    Fuente ÚNICA para el cierre de mesa y el reparto semanal. En la base conviven
+    dos formatos: 0-100 (lo que guardan las pantallas) y fracción 0-1 (la regla
+    1.00 = 100 % que crea el registro). Un valor suelto es ambiguo (1 puede ser
+    1 % o 100 %), pero el conjunto no: las pantallas exigen que sume 100 (99,5 a
+    100,5), así que son fracciones solo si ninguno pasa de 1 y no llegan a esa suma.
+    """
+    values = [v or 0.0 for v in values]
+    if max(values, default=0) <= 1 and sum(values) < 99.5:
+        return [round(v * 100, 10) for v in values]
+    return values
+
+
 def calculate_distribution(total_rake: Decimal):
     """
     Distribuye el Rake:

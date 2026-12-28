@@ -166,11 +166,15 @@ with httpx.Client(base_url=BASE, timeout=30) as c:
             "player_id": pidB, "amount": 50000, "method": "CASH",
             "session_id": sidsB[-1]}, headers=hB)
         assert r.status_code in (200, 201), f"buyin B{i}: {r.text}"
-    # Cerrarlas por SQL con end_time de hace 2 días (mismo mes, misma semana:
-    # la racha NO está en riesgo → el aviso debe ser el del reto).
+    # Cerrarlas por SQL con end_time de hace 2 días (el aviso debe ser el del
+    # reto). Los días 1 y 2 eso caería en el mes anterior y las visitas no
+    # contarían para el reto: nunca antes del inicio del mes en Bogotá (UTC-5).
+    inicio_mes = (now - timedelta(hours=5)).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=5)
+    fin = max(now - timedelta(days=2), inicio_mes)
     for sid in sidsB:
         sql("UPDATE sessions SET status='CLOSED', start_time=$1, end_time=$2 WHERE id=$3",
-            now - timedelta(days=2, hours=3), now - timedelta(days=2), sid)
+            fin - timedelta(hours=3), fin, sid)
     sql("UPDATE players SET stats_since=NULL WHERE id=$1", pidB)
 
     # --- corrida real: racha para A, reto para B ---

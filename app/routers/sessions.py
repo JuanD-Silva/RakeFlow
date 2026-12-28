@@ -544,7 +544,7 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
 
     # Los torneos SI cuentan para la meta: el rake de torneos del mes cubre las
     # obligaciones fijas antes que el cash de hoy. Se consume en orden de prioridad
-    # entre las reglas FIXED para no doble-contarlo. Es el mismo numero que muestra
+    # entre las reglas de meta para no doble-contarlo. Es el mismo numero que muestra
     # el dashboard (services.tournament_rake_in_range = fuente unica de verdad).
     _month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     tourney_credit = Decimal(str(await services.tournament_rake_in_range(
@@ -561,14 +561,21 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
     )
     rules = (await db.execute(stmt_rules)).scalars().all()
 
+    # El formato (0-100 o fracción) se decide con todas las reglas de socios juntas.
+    partner_rules = [r for r in rules if r.rule_type == models.RuleType.PERCENTAGE]
+    partner_pct = dict(zip((r.id for r in partner_rules),
+                           services.partner_percents([r.value for r in partner_rules])))
+
     if rules:
         for rule in rules:
             if cash_remaining <= 0: break
 
             amount_to_pay = Decimal(0)
 
-            # --- LÓGICA DE REGLA FIJA (META/DEUDA) ---
-            if rule.rule_type == models.RuleType.FIXED:
+            # --- LÓGICA DE META/DEUDA (FIXED y QUOTA) ---
+            # Las dos son la meta del mes: el asistente inicial la guarda como FIXED;
+            # el registro y la pantalla de reglas, como QUOTA.
+            if rule.rule_type in (models.RuleType.FIXED, models.RuleType.MONTHLY_QUOTA):
                 # Excluimos las líneas de gasto reservadas: aunque un club nombre
                 # una regla igual, nunca cuentan como abono a la meta.
                 paid_stmt = select(func.sum(models.FinancialDistribution.amount)).join(models.Session).where(
@@ -596,7 +603,7 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
 
             # --- LÓGICA DE REGLA PORCENTUAL (SOCIOS) ---
             elif rule.rule_type == models.RuleType.PERCENTAGE:
-                percentage = Decimal(str(rule.value)) / Decimal(100) if rule.value > 1 else Decimal(str(rule.value))
+                percentage = Decimal(str(partner_pct[rule.id])) / Decimal(100)
                 amount_to_pay = min(calculation_base * percentage, cash_remaining)
                 final_partner_profit += amount_to_pay
 
