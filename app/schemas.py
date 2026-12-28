@@ -163,13 +163,18 @@ class DealerShiftChange(BaseModel):
     dealer_id: int
     declared_rake: float = Field(..., ge=0)
     force: bool = False
+    # Turno que la pantalla tenía delante. Si ya no es el abierto, 409. Opcional:
+    # una pestaña con la versión anterior no lo manda.
+    shift_id: Optional[int] = None
 
 class DealerShiftEnd(BaseModel):
     declared_rake: float = Field(..., ge=0)
+    shift_id: Optional[int] = None  # ver DealerShiftChange
 
 class DealerShiftDeclareRake(BaseModel):
     # Rake declarado HASTA AHORA del turno abierto (total acumulado, no incremento)
     declared_rake: float = Field(..., ge=0)
+    shift_id: Optional[int] = None  # ver DealerShiftChange
 
 class DealerShiftResponse(BaseModel):
     # Construido a mano en el router (lleva joins y campos calculados)
