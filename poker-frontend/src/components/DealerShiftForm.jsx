@@ -1,4 +1,6 @@
 import { fmtTime } from '../utils/formatters';
+import { MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from './MoneyField';
 import { useState, useEffect, useRef } from 'react';
 import { dealerService } from '../api/services';
 import {
@@ -34,7 +36,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
   // que se pisa; en change/end el piso conocido del total final.
   const [declaredRake, setDeclaredRake] = useState(() =>
     (mode === 'change' || mode === 'end' || mode === 'declare') && currentShift?.declared_rake > 0
-      ? String(Math.round(currentShift.declared_rake))
+      ? currentShift.declared_rake
       : "");
 
   // Buscador
@@ -126,6 +128,10 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
     setError(null);
     setForceConfirm(null);
 
+    const rake = needsRake ? parseMoney(declaredRake) : 0;
+    const hourlyRate = needsDealer && isCreatingNew ? parseMoney(newRate) : 0;
+    if (Number.isNaN(rake) || Number.isNaN(hourlyRate)) { setError(MONEY_ERROR); return; }
+
     let finalDealerId = dealerId;
 
     try {
@@ -140,7 +146,7 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
         }
         const created = await dealerService.create({
           name: newName.trim(),
-          hourly_rate_cop: parseFloat(newRate) || 0,
+          hourly_rate_cop: hourlyRate,
           rake_pct: parseFloat(newPct) || 0,
         });
         finalDealerId = created.id;
@@ -157,7 +163,6 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
         return;
       }
 
-      const rake = parseFloat(declaredRake) || 0;
       // Guarda: rake en $0 suele ser un Enter sin contar → el % del dealer queda en $0.
       if (needsRake && rake === 0) {
         const ok = window.confirm(
@@ -267,12 +272,9 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
           )}
           <div className="relative">
             <CurrencyDollarIcon className="absolute left-4 top-4 w-5 h-5 text-gray-500" />
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
+            <MoneyField
               value={declaredRake}
-              onChange={(e) => setDeclaredRake(e.target.value)}
+              onChange={setDeclaredRake}
               className="w-full bg-gray-800/80 text-white border border-gray-600 rounded-2xl py-3.5 pl-12 pr-4 focus:outline-none focus:border-amber-500 transition-all text-lg font-mono placeholder-gray-600"
               placeholder="0"
               autoFocus
@@ -317,12 +319,9 @@ export default function DealerShiftForm({ mode, sessionId, currentShift, onSucce
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-gray-500 text-[10px] font-bold uppercase px-1">$ / hora</label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
+                  <MoneyField
                     value={newRate}
-                    onChange={(e) => setNewRate(e.target.value)}
+                    onChange={setNewRate}
                     className="w-full bg-gray-900/50 text-white border border-gray-600 rounded-xl py-2.5 px-3 focus:border-amber-500 outline-none font-mono"
                     placeholder="20000"
                   />

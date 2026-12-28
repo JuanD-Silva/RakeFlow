@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { dealerService } from '../api/services';
+import { MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from './MoneyField';
 import { useAuth } from '../context/AuthContext';
 import { PlusIcon, PencilSquareIcon, CheckIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatMoney } from '../utils/formatters';
@@ -71,11 +73,14 @@ export default function DealerManager() {
   const save = async () => {
     setError(null);
     if (!draft.name?.trim()) { setError("El nombre es obligatorio."); return; }
+    const hourlyRate = parseMoney(draft.hourly_rate_cop);
+    const tournamentRate = parseMoney(draft.tournament_hourly_rate_cop);
+    if (Number.isNaN(hourlyRate) || Number.isNaN(tournamentRate)) { setError(MONEY_ERROR); return; }
     const payload = {
       name: draft.name.trim(),
-      hourly_rate_cop: parseFloat(draft.hourly_rate_cop) || 0,
+      hourly_rate_cop: hourlyRate,
       rake_pct: parseFloat(draft.rake_pct) || 0,
-      tournament_hourly_rate_cop: parseFloat(draft.tournament_hourly_rate_cop) || 0,
+      tournament_hourly_rate_cop: tournamentRate,
     };
     try {
       if (creating) {
@@ -162,12 +167,9 @@ export default function DealerManager() {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="text-gray-500 text-[10px] font-bold uppercase px-1">$ / hora</label>
-          <input
-            type="number"
-            inputMode="numeric"
-            min="0"
+          <MoneyField
             value={draft.hourly_rate_cop}
-            onChange={(e) => setDraft({ ...draft, hourly_rate_cop: e.target.value })}
+            onChange={(value) => setDraft({ ...draft, hourly_rate_cop: value })}
             className="w-full bg-gray-800 text-white border border-gray-600 rounded-lg py-2 px-3 focus:border-amber-500 outline-none font-mono text-sm"
             placeholder="20000"
           />
@@ -188,12 +190,9 @@ export default function DealerManager() {
       </div>
       <div>
         <label className="text-gray-500 text-[10px] font-bold uppercase px-1">🏆 $ / hora en torneo <span className="text-gray-600 normal-case font-normal">(sin rake)</span></label>
-        <input
-          type="number"
-          inputMode="numeric"
-          min="0"
-          value={draft.tournament_hourly_rate_cop ?? ''}
-          onChange={(e) => setDraft({ ...draft, tournament_hourly_rate_cop: e.target.value })}
+        <MoneyField
+          value={draft.tournament_hourly_rate_cop}
+          onChange={(value) => setDraft({ ...draft, tournament_hourly_rate_cop: value })}
           className="w-full bg-gray-800 text-white border border-gray-600 rounded-lg py-2 px-3 focus:border-violet-500 outline-none font-mono text-sm"
           placeholder="25000"
         />

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { statsService, dealerService } from '../api/services';
+import { MONEY_ERROR, parseMoney } from '../utils/moneyInput';
+import MoneyField from './MoneyField';
 import { formatMoney } from '../utils/formatters';
 import Modal from './Modal';
 import { CurrencyDollarIcon, ClockIcon, UserGroupIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
@@ -217,7 +219,7 @@ export default function DealerPaymentsTable({ startISO, endISO }) {
 }
 
 function LiquidarModal({ dealer, startISO, endISO, onClose, onDone }) {
-  const [amount, setAmount] = useState(String(Math.max(0, dealer.pending || 0)));
+  const [amount, setAmount] = useState(Math.max(0, dealer.pending || 0));
   const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
@@ -225,7 +227,8 @@ function LiquidarModal({ dealer, startISO, endISO, onClose, onDone }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    const value = Number(amount);
+    const value = parseMoney(amount);
+    if (Number.isNaN(value)) { setError(MONEY_ERROR); return; }
     if (!value || value <= 0) { setError('Ingresa un monto válido.'); return; }
     setError(null);
     setLoading(true);
@@ -256,9 +259,8 @@ function LiquidarModal({ dealer, startISO, endISO, onClose, onDone }) {
 
         <div>
           <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Monto a pagar</label>
-          <input
-            type="number" inputMode="numeric" value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+          <MoneyField
+            value={amount} onChange={setAmount}
             className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none"
             autoFocus
           />

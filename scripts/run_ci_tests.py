@@ -38,7 +38,7 @@ AUTONOMOS = [
     "test_rebalance_min5.py", "test_reto_escalonado.py",
     "test_adoption_funnel.py", "test_auto_seat.py", "test_declare_rake.py", "test_details_bonus.py",
     "test_pr11_highlight.py", "test_pr8_retention.py", "test_rate_limit_ip.py", "test_security_hotfix.py",
-    "test_self_register.py", "test_session_dealer_payments.py", "test_session_rake_summary.py",
+    "test_montos_con_puntos.py", "test_self_register.py", "test_session_dealer_payments.py", "test_session_rake_summary.py",
     "test_subscription_ledger.py", "test_tournament_seating.py", "test_verify_flow.py",
     "test_reparto_socios.py",
     "e2e_delete_torneo.py", "e2e_preinscripcion.py",
