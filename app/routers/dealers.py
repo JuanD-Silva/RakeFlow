@@ -338,7 +338,7 @@ async def list_dealers(
     return out
 
 
-@router.post("/", response_model=schemas.DealerResponse, status_code=201)
+@router.post("/", response_model=schemas.DealerCreateResponse, status_code=201)
 async def create_dealer(
     data: schemas.DealerCreate,
     request: Request,
@@ -347,7 +347,9 @@ async def create_dealer(
 ):
     """Cualquier usuario del club puede crear un dealer (el cajero a las 2am),
     igual que con players. Queda auditado."""
-    # Si ya existe uno activo con el mismo nombre, lo devolvemos (como players)
+    # Si ya existe uno activo con el mismo nombre, lo devolvemos (como players) sin
+    # tocar sus tarifas, y already_existed lo avisa. No responder 409: la mesa vuelve a
+    # crear en cada reintento y las pestañas con el front anterior dependen del 201.
     result = await db.execute(
         select(models.Dealer).where(
             models.Dealer.club_id == current_club.id,
@@ -357,7 +359,9 @@ async def create_dealer(
     )
     existing = result.scalars().first()
     if existing:
-        return existing
+        resp = schemas.DealerCreateResponse.model_validate(existing)
+        resp.already_existed = True
+        return resp
 
     dealer = models.Dealer(
         club_id=current_club.id,
