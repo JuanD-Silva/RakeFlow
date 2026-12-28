@@ -33,7 +33,7 @@ REV_ANTES_DE_TORNEOS = "6d5341ac6e47"
 
 # Sin base, o levantan su propio backend.
 AUTONOMOS = [
-    "test_meta_mensual_cierre.py",
+    "test_meta_mensual_cierre.py", "test_barra_meta.py",
     "test_phone_verify.py", "test_pr5_vip.py", "test_push_service.py", "test_push_triggers.py",
     "test_rebalance_min5.py", "test_reto_escalonado.py",
     "test_adoption_funnel.py", "test_auto_seat.py", "test_declare_rake.py", "test_details_bonus.py",

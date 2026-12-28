@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { historyService } from '../api/services';
-import { formatMoney, parseServerDate, serverDay, clubLocale, clubTimeZone } from '../utils/formatters';
+import { formatMoney, parseServerDate, serverDay, monthName, clubLocale, clubTimeZone } from '../utils/formatters';
 import {
   XMarkIcon,
   ClockIcon,
@@ -253,7 +253,9 @@ export default function KPIDashboard({ startDate, endDate, netPeriodo = null } =
         {quota && quota.target > 0 && (
           <div className="sm:col-span-2 lg:col-span-4 bg-gray-800/80 border border-gray-700 rounded-xl p-4 shadow-lg">
             <div className="flex justify-between items-center mb-2">
-              <p className="text-blue-400 text-xs font-bold uppercase tracking-wider">Meta Mensual</p>
+              <p className="text-blue-400 text-xs font-bold uppercase tracking-wider">
+                Meta Mensual{quota.month && ` · ${monthName(...quota.month.split('-').map(Number))}`}
+              </p>
               <div className="flex items-center gap-3">
                 <span className="text-gray-500 text-xs font-mono">
                   {formatMoney(quota.paid_so_far)} / {formatMoney(quota.target)}
