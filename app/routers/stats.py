@@ -26,6 +26,15 @@ def _start_of_month_col_as_utc(tz=None) -> datetime:
     col_start = col_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     return col_start.astimezone(_UTC).replace(tzinfo=None)
 
+
+def _club_range(start_date: str, end_date: str, club: models.Club) -> tuple[datetime, datetime]:
+    """Las fechas AAAA-MM-DD de la pantalla son días del club; las columnas, UTC naive."""
+    return player_stats.club_days_as_utc(
+        datetime.strptime(start_date, "%Y-%m-%d").date(),
+        datetime.strptime(end_date, "%Y-%m-%d").date(),
+        player_stats.club_tz(club),
+    )
+
 # Reportes financieros: solo dueno y encargado, no cashier
 _REPORT_ROLES = [models.UserRole.OWNER, models.UserRole.MANAGER]
 
@@ -73,12 +82,12 @@ async def _get_expenses_in_range(db: AsyncSession, club_id: int, start: datetime
 
 
 async def _monthly_goal_due_in_range(
-    db: AsyncSession, club_id: int, target: float, start: datetime, end: datetime
+    db: AsyncSession, club_id: int, target: float, start: datetime, end: datetime, tz: ZoneInfo
 ) -> float:
     """Cuánto de la meta mensual le toca apartar al rango [start, end].
 
-    Cada mes tiene su propia meta: una semana que cruza de mes aparta lo que le
-    falte a cada uno. Lo ya cubierto se mide con rake NETO, igual que lo que se
+    Cada mes (en la hora del club) tiene su propia meta: una semana que cruza de mes
+    aparta lo que le falte a cada uno. Lo ya cubierto se mide con rake NETO, igual que lo que se
     reparte: la plata que se fue en dealers y cortesías no cubrió la meta."""
     async def net(desde, hasta):
         return (await _get_net_profit_in_range(db, club_id, desde, hasta)
@@ -87,18 +96,19 @@ async def _monthly_goal_due_in_range(
     # Solo los meses con rake pueden apartar: un rango de años no recorre meses vacíos.
     months = set()
     for model, closed in ((models.Session, models.SessionStatus.CLOSED), (models.Tournament, "COMPLETED")):
-        months.update((await db.execute(
-            select(func.date_trunc("month", model.end_time)).distinct().where(
+        ends = (await db.execute(
+            select(model.end_time).where(
                 model.club_id == club_id,
                 model.status == closed,
                 model.end_time >= start,
                 model.end_time <= end,
             )
-        )).scalars().all())
+        )).scalars().all()
+        months.update(player_stats.month_start_as_utc(e, tz) for e in ends)
 
     due = 0.0
     for month_start in months:
-        next_month = (month_start + timedelta(days=32)).replace(day=1)
+        next_month = player_stats.month_start_as_utc(month_start + timedelta(days=32), tz)
         since = max(start, month_start)
         until = min(end, next_month - timedelta(microseconds=1))
         covered = 0.0
@@ -129,8 +139,7 @@ async def get_dashboard_stats(
             # Rango EXPLÍCITO (el dashboard financiero navegando periodos): sin
             # clamp de rankings_reset_at — weekly-distribution tampoco clampa y
             # el desfase hacía que el neto pudiera superar al bruto en pantalla.
-            range_start = datetime.combine(datetime.strptime(start_date, "%Y-%m-%d").date(), time.min)
-            range_end = datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max)
+            range_start, range_end = _club_range(start_date, end_date, current_club)
         else:
             range_start = _start_of_month_col_as_utc(player_stats.club_tz(current_club))
             range_end = now
@@ -194,6 +203,8 @@ async def get_dashboard_stats(
         if jugadores:
             ids = list(jugadores)
             # Jugaron ANTES del rango (cualquier buy-in o torneo previo) → no son nuevos.
+            # Las mesas y torneos del propio rango no cuentan como previos aunque hayan
+            # empezado antes de la medianoche.
             prev_cash = (await db.execute(
                 select(models.Transaction.player_id)
                 .join(models.Session, models.Session.id == models.Transaction.session_id)
@@ -202,6 +213,7 @@ async def get_dashboard_stats(
                     models.Transaction.player_id.in_(ids),
                     models.Transaction.type == models.TransactionType.BUYIN,
                     models.Transaction.timestamp < range_start,
+                    models.Session.id.notin_(session_ids),
                 ).distinct()
             )).scalars().all()
             prev_t = (await db.execute(
@@ -211,6 +223,7 @@ async def get_dashboard_stats(
                     models.Tournament.club_id == current_club.id,
                     models.TournamentPlayer.player_id.in_(ids),
                     models.Tournament.start_time < range_start,
+                    models.Tournament.id.notin_(tourney_ids),
                 ).distinct()
             )).scalars().all()
             veteranos = set(prev_cash) | set(prev_t)
@@ -301,14 +314,10 @@ async def get_weekly_distribution(
     try:
         # 1. Definir rango de fechas
         if not start_date or not end_date:
-            today = datetime.now().date()
-            start = today - timedelta(days=today.weekday())
-            end = start + timedelta(days=6)
-            start_dt = datetime.combine(start, time.min)
-            end_dt = datetime.combine(end, time.max)
-        else:
-            start_dt = datetime.combine(datetime.strptime(start_date, "%Y-%m-%d").date(), time.min)
-            end_dt = datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max)
+            today = datetime.now(player_stats.club_tz(current_club)).date()
+            monday = today - timedelta(days=today.weekday())
+            start_date, end_date = monday.isoformat(), (monday + timedelta(days=6)).isoformat()
+        start_dt, end_dt = _club_range(start_date, end_date, current_club)
 
         # 2. Profit de ESTA SEMANA (rake BRUTO: cash declarado + torneos)
         net_profit_week = await _get_net_profit_in_range(db, current_club.id, start_dt, end_dt)
@@ -347,7 +356,8 @@ async def get_weekly_distribution(
         quota_rule = (await db.execute(stmt_quota)).scalars().first()
 
         if quota_rule and remaining_pool > 0:
-            due = await _monthly_goal_due_in_range(db, current_club.id, quota_rule.value or 0.0, start_dt, end_dt)
+            due = await _monthly_goal_due_in_range(db, current_club.id, quota_rule.value or 0.0, start_dt, end_dt,
+                                                  player_stats.club_tz(current_club))
             # Tope: el neto del rango. Si un mes de la semana dio pérdida, no se reparte más de lo que hay.
             payment = min(remaining_pool, due)
 
@@ -383,7 +393,8 @@ async def get_weekly_distribution(
                 distribution.append({"name": "Fondo Club", "total": int(remaining_pool), "percent": 100, "type": "FUND"})
 
         return {
-            "range": { "start": start_dt.strftime("%d %b"), "end": end_dt.strftime("%d %b") },
+            "range": { "start": datetime.strptime(start_date, "%Y-%m-%d").strftime("%d %b"),
+                       "end": datetime.strptime(end_date, "%Y-%m-%d").strftime("%d %b") },
             "total_week": int(net_profit_week), # Total Generado / rake BRUTO (Card 1)
             "gross_week": int(net_profit_week),
             "expenses_week": int(expenses_week),
@@ -415,8 +426,7 @@ async def get_monthly_debt_quota(
     # se sincroniza con el periodo que el user esta viendo.
     now = datetime.utcnow()
     if start_date and end_date:
-        range_start = datetime.combine(datetime.strptime(start_date, "%Y-%m-%d").date(), time.min)
-        range_end = datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max)
+        range_start, range_end = _club_range(start_date, end_date, current_club)
     else:
         range_start = _start_of_month_col_as_utc(player_stats.club_tz(current_club))
         range_end = now
@@ -607,41 +617,54 @@ async def get_dealer_payments(
 ):
     """
     Reporte de cuánto se le debe pagar a cada dealer en un rango.
-    Agrega los turnos CERRADOS (end_time dentro del rango) y las propinas
-    asignadas. Pago del club = horas x tarifa + % del rake (snapshot por turno).
+    Agrega los turnos CERRADOS y las propinas asignadas. Un turno, y un pago
+    hecho en la mesa, cuentan el día en que cerró su mesa o torneo (igual que el
+    gasto en Caja); mientras siga abierto, por su propia hora.
+    Pago del club = horas x tarifa + % del rake (snapshot por turno).
     Las propinas se reportan aparte (son del dealer, no las paga el club).
     """
     # 1. Rango (default: mes en curso, hora Colombia)
     if not start_date or not end_date:
         start_dt = _start_of_month_col_as_utc(player_stats.club_tz(current_club))
         end_dt = datetime.utcnow()
+        last_day = datetime.now(player_stats.club_tz(current_club)).date()
+        first_day = last_day.replace(day=1)
     else:
-        start_dt = datetime.combine(datetime.strptime(start_date, "%Y-%m-%d").date(), time.min)
-        end_dt = datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max)
+        start_dt, end_dt = _club_range(start_date, end_date, current_club)
+        first_day = datetime.strptime(start_date, "%Y-%m-%d").date()
+        last_day = datetime.strptime(end_date, "%Y-%m-%d").date()
+    # period_start/period_end de un pago son fechas del club, sin hora: se comparan
+    # con las fechas del rango, no con los instantes UTC.
+    period_from = datetime.combine(first_day, time.min)
+    period_to = datetime.combine(last_day, time.max)
 
-    # 2. Turnos cerrados del club en el rango (por end_time)
+    # 2. Turnos cerrados del club en el rango (por el cierre de su mesa)
+    shift_day = func.coalesce(models.Session.end_time, models.DealerShift.end_time)
     shifts_stmt = (
         select(models.DealerShift, models.Dealer.name, models.Dealer.is_active)
         .join(models.Dealer, models.Dealer.id == models.DealerShift.dealer_id)
+        .join(models.Session, models.Session.id == models.DealerShift.session_id)
         .where(
             models.DealerShift.club_id == current_club.id,
             models.DealerShift.end_time.isnot(None),
-            models.DealerShift.end_time >= start_dt,
-            models.DealerShift.end_time <= end_dt,
+            shift_day >= start_dt,
+            shift_day <= end_dt,
         )
         .order_by(models.DealerShift.start_time)
     )
     shift_rows = (await db.execute(shifts_stmt)).all()
 
     # 2.b Turnos de TORNEO cerrados en el rango (Fase 2): pago = horas × tarifa torneo.
+    t_shift_day = services.tournament_shift_day()
     t_shift_rows = (await db.execute(
         select(models.TournamentDealerShift, models.Dealer.name, models.Dealer.is_active)
         .join(models.Dealer, models.Dealer.id == models.TournamentDealerShift.dealer_id)
+        .join(models.Tournament, models.Tournament.id == models.TournamentDealerShift.tournament_id)
         .where(
             models.TournamentDealerShift.club_id == current_club.id,
             models.TournamentDealerShift.end_time.isnot(None),
-            models.TournamentDealerShift.end_time >= start_dt,
-            models.TournamentDealerShift.end_time <= end_dt,
+            t_shift_day >= start_dt,
+            t_shift_day <= end_dt,
         )
     )).all()
 
@@ -669,21 +692,28 @@ async def get_dealer_payments(
     #       "Pendiente" para siempre y el pago aparecia en una semana sin
     #       devengo). Un pago que desborda el rango (registrado a nivel mes y
     #       miramos la semana) no suma pero AVISA, para no re-registrarlo.
-    #     - Pago SIN periodo (pago en la mesa, session_id): por paid_at.
+    #     - Pago SIN periodo (pago en la mesa, session_id): el dia en que cerro la
+    #       mesa, junto a los turnos que paga; si sigue abierta, por paid_at.
+    paid_day = func.coalesce(models.Session.end_time, models.DealerPayout.paid_at)
     payouts_rows = (await db.execute(
-        select(models.DealerPayout).where(
+        select(models.DealerPayout)
+        .outerjoin(models.Session, and_(
+            models.Session.id == models.DealerPayout.session_id,
+            models.Session.club_id == current_club.id,
+        ))
+        .where(
             models.DealerPayout.club_id == current_club.id,
             or_(
                 and_(
                     models.DealerPayout.period_start.isnot(None),
                     models.DealerPayout.period_end.isnot(None),
-                    models.DealerPayout.period_end >= start_dt,
-                    models.DealerPayout.period_start <= end_dt,
+                    models.DealerPayout.period_end >= period_from,
+                    models.DealerPayout.period_start <= period_to,
                 ),
                 and_(
                     models.DealerPayout.period_start.is_(None),
-                    models.DealerPayout.paid_at >= start_dt,
-                    models.DealerPayout.paid_at <= end_dt,
+                    paid_day >= start_dt,
+                    paid_day <= end_dt,
                 ),
             ),
         )
@@ -693,7 +723,7 @@ async def get_dealer_payments(
     for p in payouts_rows:
         if p.period_start is None:
             paid_by_dealer[p.dealer_id] = paid_by_dealer.get(p.dealer_id, 0.0) + float(p.amount or 0)
-        elif p.period_start >= start_dt and p.period_end <= end_dt:
+        elif p.period_start >= period_from and p.period_end <= period_to:
             paid_by_dealer[p.dealer_id] = paid_by_dealer.get(p.dealer_id, 0.0) + float(p.amount or 0)
         else:
             external_by_dealer.add(p.dealer_id)

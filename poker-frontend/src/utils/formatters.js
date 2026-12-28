@@ -47,6 +47,9 @@ export const signCop = (n) => (n >= 0 ? '+' : '−') + cop(Math.abs(n || 0));
 // muestra con el día corrido. (scheduled_start de torneos NO: ese viaja local.)
 // El regex de offset va anclado al final: los guiones de la fecha no cuentan.
 export const parseServerDate = (iso) => new Date(/Z$|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : iso + 'Z');
+// Día (AAAA-MM-DD) de un timestamp del servidor en la zona del club: el mismo corte
+// que usan los reportes, sin depender de la zona del celular. (sv-SE da ese formato.)
+export const serverDay = (iso) => parseServerDate(iso).toLocaleDateString('sv-SE', { timeZone: regional.timeZone });
 export const fmtDate = (iso) => iso
   ? parseServerDate(iso).toLocaleDateString(regional.locale, { day: '2-digit', month: 'short', timeZone: regional.timeZone })
   : '';

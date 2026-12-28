@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from .. import models, services, tournament_clock
+from .. import models, player_stats, services, tournament_clock
 from ..dependencies import get_db, require_role
 from ..audit import log_action, AuditAction
 from ..dealer_view import utc_iso, session_players, shift_hours, ALERT_TYPES
@@ -593,42 +593,47 @@ async def my_summary(
 
     # Turnos cerrados del dealer (devengado = Σ pago por turno).
     shifts = (await db.execute(
-        select(models.DealerShift).where(
+        select(models.DealerShift, func.coalesce(models.Session.end_time, models.DealerShift.end_time))
+        .join(models.Session, models.Session.id == models.DealerShift.session_id)
+        .where(
             models.DealerShift.dealer_id == dealer.id,
             models.DealerShift.club_id == current_user.club_id,
             models.DealerShift.end_time.is_not(None),
         )
-    )).scalars().all()
+    )).all()
 
     # Turnos cerrados de TORNEO (Fase 2): pago = horas × tarifa de torneo (sin %rake).
     t_shifts = (await db.execute(
-        select(models.TournamentDealerShift).where(
+        select(models.TournamentDealerShift, services.tournament_shift_day())
+        .join(models.Tournament, models.Tournament.id == models.TournamentDealerShift.tournament_id)
+        .where(
             models.TournamentDealerShift.dealer_id == dealer.id,
             models.TournamentDealerShift.club_id == current_user.club_id,
             models.TournamentDealerShift.end_time.is_not(None),
         )
-    )).scalars().all()
+    )).all()
 
-    now = datetime.utcnow()
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    # Mes del club, y cada turno el día en que cerró su mesa: igual que el reporte del dueño.
+    month_start = player_stats.start_of_month_col_as_utc(
+        await player_stats.club_tz_by_id(db, current_user.club_id))
     earned_total = 0.0
     earned_month = 0.0
     hours_total = 0.0
     sessions_set = set()
-    for s in shifts:
+    for s, counted_at in shifts:
         hours = shift_hours(s.start_time, s.end_time)
         pay = services.shift_payment(hours, s.hourly_rate_cop, s.rake_pct, s.declared_rake)
         earned_total += pay
         hours_total += hours
         sessions_set.add(s.session_id)
-        if s.end_time and s.end_time >= month_start:
+        if counted_at >= month_start:
             earned_month += pay
-    for s in t_shifts:
+    for s, counted_at in t_shifts:
         hours = shift_hours(s.start_time, s.end_time)
         pay = services.shift_payment(hours, s.tournament_hourly_rate_cop, 0.0, None)
         earned_total += pay
         hours_total += hours
-        if s.end_time and s.end_time >= month_start:
+        if counted_at >= month_start:
             earned_month += pay
 
     # Pagado (liquidaciones registradas al dealer).

@@ -546,7 +546,8 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
     # obligaciones fijas antes que el cash de hoy. Se consume en orden de prioridad
     # entre las reglas de meta para no doble-contarlo. Es el mismo numero que muestra
     # el dashboard (services.tournament_rake_in_range = fuente unica de verdad).
-    _month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    # El mes es el del club a la hora de ESTE cierre, igual que en los reportes.
+    _month_start = player_stats.month_start_as_utc(session.end_time, player_stats.club_tz(current_club))
     tourney_credit = Decimal(str(await services.tournament_rake_in_range(
         db, current_club.id, _month_start, datetime.utcnow()
     )))
@@ -631,11 +632,10 @@ async def close_session(session_id: int, input_data: schemas.SessionCloseRequest
         # C. FALLBACK (Sin reglas)
         MONTHLY_TARGET = Decimal(400000)
 
-        current_month = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         stmt_paid = select(func.sum(models.Session.debt_payment)).where(
             models.Session.club_id == current_club.id,
             models.Session.status == models.SessionStatus.CLOSED,
-            models.Session.end_time >= current_month
+            models.Session.end_time >= _month_start
         )
         paid_so_far = Decimal(str((await db.execute(stmt_paid)).scalar() or 0))
         # Los torneos tambien cuentan para la meta en el fallback sin reglas.

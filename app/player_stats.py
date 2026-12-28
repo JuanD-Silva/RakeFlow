@@ -75,6 +75,20 @@ def start_of_month_col_as_utc(tz: ZoneInfo | None = None) -> datetime:
     return col_start.astimezone(UTC).replace(tzinfo=None)
 
 
+def month_start_as_utc(dt_utc_naive, tz: ZoneInfo | None = None) -> datetime:
+    """Inicio del mes del club al que pertenece un timestamp naive-UTC, como UTC naive."""
+    local = dt_utc_naive.replace(tzinfo=UTC).astimezone(tz or COL_TZ)
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(UTC).replace(tzinfo=None)
+
+
+def club_days_as_utc(first, last, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
+    """Los días [first, last] del calendario del club, como rango UTC naive con los dos
+    extremos incluidos. Es lo que hay que comparar con end_time, timestamp o paid_at."""
+    def midnight(d):
+        return datetime(d.year, d.month, d.day, tzinfo=tz or COL_TZ).astimezone(UTC).replace(tzinfo=None)
+    return midnight(first), midnight(last + timedelta(days=1)) - timedelta(microseconds=1)
+
+
 def _col_week_monday(dt_utc_naive, tz: ZoneInfo | None = None):
     """Lunes (date, hora del club) de la semana ISO a la que pertenece un
     timestamp naive-UTC. Mismo criterio de semana que visit_weeks."""

@@ -95,10 +95,16 @@ def verify_integrity(
     return theoretical_remainder == physical_count
 
 
+def tournament_shift_day():
+    """Cuándo cuenta un turno de torneo: al terminar su torneo, igual que el rake que lo
+    paga; si sigue en juego, por su propia hora. Requiere join con Tournament."""
+    return func.coalesce(models.Tournament.end_time, models.TournamentDealerShift.end_time)
+
+
 async def tournament_dealer_cost_in_range(
     db: AsyncSession, club_id: int, start, end
 ) -> float:
-    """Costo de dealers de TORNEO (turnos cerrados cuyo end_time cae en [start, end]).
+    """Costo de dealers de TORNEO (turnos cerrados que cuentan en [start, end]).
 
     FUENTE UNICA: la usan el reparto semanal (stats.weekly-distribution, como
     gasto que reduce el rake neto) y el reporte de pagos a dealers
@@ -109,11 +115,13 @@ async def tournament_dealer_cost_in_range(
     sessions.dealer_cost al cerrar la mesa.
     """
     rows = (await db.execute(
-        select(models.TournamentDealerShift).where(
+        select(models.TournamentDealerShift)
+        .join(models.Tournament, models.Tournament.id == models.TournamentDealerShift.tournament_id)
+        .where(
             models.TournamentDealerShift.club_id == club_id,
             models.TournamentDealerShift.end_time.isnot(None),
-            models.TournamentDealerShift.end_time >= start,
-            models.TournamentDealerShift.end_time <= end,
+            tournament_shift_day() >= start,
+            tournament_shift_day() <= end,
         )
     )).scalars().all()
     total = 0.0

@@ -2,7 +2,7 @@
 // Todo client-side. Las libs pesadas (jspdf/xlsx) se cargan con import() dinámico
 // SOLO al exportar, para no engordar la carga inicial de la app.
 
-import { formatMoney } from './formatters';
+import { formatMoney, serverDay } from './formatters';
 
 // ---------------------------------------------------------------------------
 // Modelo genérico de reporte
@@ -21,7 +21,6 @@ const isoDay = (d) => {
   const dd = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${dd}`;
 };
-const fmtShort = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 const round1 = (n) => Math.round(n * 10) / 10;
 
 // Detalle por sesión: filtra los eventos (mesas cash + torneos) del endpoint
@@ -32,7 +31,7 @@ function buildSessionsDetail(historyItems, start, end) {
   const eISO = isoDay(end);
   const inRange = (historyItems || [])
     .filter((it) => {
-      const diso = isoDay(new Date(it.date));
+      const diso = serverDay(it.date);
       return diso >= sISO && diso <= eISO;
     })
     .sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -40,7 +39,7 @@ function buildSessionsDetail(historyItems, start, end) {
   if (inRange.length === 0) return null;
 
   const rows = inRange.map((it) => ({
-    fecha: fmtShort(new Date(it.date)),
+    fecha: serverDay(it.date).split('-').reverse().join('/'),
     tipo: it.type === 'TOURNAMENT' ? 'Torneo' : 'Cash',
     evento: it.title,
     horas: round1((it.duration_minutes || 0) / 60),
