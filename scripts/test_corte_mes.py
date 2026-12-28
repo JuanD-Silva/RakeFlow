@@ -232,23 +232,24 @@ async def cierre_y_reportes(c):
     igual(r, {"Arriendo": 400_000, "Socio": 100_000}, "2 ene, 9 p. m.")
 
     titulo("Caja, indicadores y barra: mismas mesas en cada vista")
-    for vista, desde, hasta, esperado, mesas in (
-            ("31 dic", "2026-12-31", "2026-12-31", (300_000, 0, 300_000), 1),
-            ("1 ene", "2027-01-01", "2027-01-01", (0, 0, 0), 0),
-            ("semana del cruce", "2026-12-28", "2027-01-03", (800_000, 400_000, 400_000), 2),
-            ("diciembre", "2026-12-01", "2026-12-31", (1_300_000, 400_000, 900_000), 2),
-            ("enero", "2027-01-01", "2027-01-31", (500_000, 400_000, 100_000), 1)):
+    # La barra es el acumulado del mes hasta el final de la vista, topado en la meta.
+    for vista, desde, hasta, esperado, mesas, barra in (
+            ("31 dic", "2026-12-31", "2026-12-31", (300_000, 0, 300_000), 1, 400_000),
+            ("1 ene", "2027-01-01", "2027-01-01", (0, 0, 0), 0, 0),
+            ("semana del cruce", "2026-12-28", "2027-01-03", (800_000, 400_000, 400_000), 2, 400_000),
+            ("diciembre", "2026-12-01", "2026-12-31", (1_300_000, 400_000, 900_000), 2, 400_000),
+            ("enero", "2027-01-01", "2027-01-31", (500_000, 400_000, 100_000), 1, 400_000)):
         igual(await c.caja(desde, hasta), esperado, f"{vista}: ingresos, meta y socios")
         k = await c.rango("/stats/dashboard", desde, hasta)
         q = await c.rango("/stats/monthly-debt-quota", desde, hasta)
-        igual((k["rake_range"], k["total_sessions"], q["paid_so_far"]), (esperado[0], mesas, esperado[0]),
+        igual((k["rake_range"], k["total_sessions"], q["paid_so_far"]), (esperado[0], mesas, barra),
               f"{vista}: rake y mesas del indicador, y barra")
     d = await c.rango("/stats/weekly-distribution", "2026-12-28", "2027-01-03")
     igual(d["range"], {"start": "28 Dec", "end": "03 Jan"}, "el rango que devuelve son las fechas pedidas")
 
     titulo("Sin fechas: el periodo actual del club, no el del servidor")
     Reloj.instante = utc("2026-12-31 21:00")
-    igual((await c.get("/stats/monthly-debt-quota"))["paid_so_far"], 1_300_000, "barra, 31 dic 9 p. m.")
+    igual((await c.get("/stats/monthly-debt-quota"))["month"], "2026-12", "barra, 31 dic 9 p. m.: sigue siendo diciembre")
     Reloj.instante = utc("2027-01-03 21:00")  # domingo: en UTC ya es lunes
     igual((await c.get("/stats/weekly-distribution"))["gross_week"], 800_000, "semanal, domingo 9 p. m.")
 

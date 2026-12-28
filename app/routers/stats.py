@@ -421,25 +421,24 @@ async def get_monthly_debt_quota(
     stmt_rules = select(func.sum(models.DistributionRule.value)).where(models.DistributionRule.club_id == current_club.id, models.DistributionRule.active == True, or_(models.DistributionRule.rule_type == models.RuleType.MONTHLY_QUOTA, models.DistributionRule.rule_type == models.RuleType.FIXED))
     target = (await db.execute(stmt_rules)).scalar() or 0.0
 
-    # Pagado: por defecto mes en curso (hora Colombia). Si el frontend pasa rango
-    # (sincronizado con WeeklyReport), usamos ese rango — asi la card "Rake del Mes"
-    # se sincroniza con el periodo que el user esta viendo.
-    now = datetime.utcnow()
+    # Apartado: la meta es del MES, así que se mide el acumulado del mes hasta el final
+    # del periodo que se está viendo (hasta ahora si sigue en curso), con la misma cuenta
+    # que la vista Mensual. Una semana que cruza de mes muestra solo el mes de ese final.
+    tz = player_stats.club_tz(current_club)
+    until = datetime.utcnow()
     if start_date and end_date:
         range_start, range_end = _club_range(start_date, end_date, current_club)
-    else:
-        range_start = _start_of_month_col_as_utc(player_stats.club_tz(current_club))
-        range_end = now
-
-    current = await _get_net_profit_in_range(db, current_club.id, range_start, range_end)
-    
-    remaining = max(0.0, target - current)
+        until = max(range_start, min(until, range_end))
+    month_start = player_stats.month_start_as_utc(until, tz)
+    paid = await _monthly_goal_due_in_range(db, current_club.id, target, month_start, until, tz)
+    remaining = max(0.0, target - paid)
 
     return {
         "target": target,
-        "paid_so_far": int(current),
+        "paid_so_far": int(paid),
         "remaining": int(remaining),
-        "is_completed": remaining == 0
+        "is_completed": remaining == 0,
+        "month": until.replace(tzinfo=_UTC).astimezone(tz).strftime("%Y-%m"),
     }
 
 # ---------------------------------------------------------
