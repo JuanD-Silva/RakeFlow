@@ -522,8 +522,8 @@ export const dealerService = {
         const res = await api.get(`/dealers/?include_inactive=${includeInactive}`);
         return res.data;
     },
-    create: async ({ name, phone = null, hourly_rate_cop = 0, rake_pct = 0 }) => {
-        const res = await api.post('/dealers/', { name, phone, hourly_rate_cop, rake_pct });
+    create: async ({ name, phone = null, hourly_rate_cop = 0, rake_pct = 0, tournament_hourly_rate_cop = 0 }) => {
+        const res = await api.post('/dealers/', { name, phone, hourly_rate_cop, rake_pct, tournament_hourly_rate_cop });
         return res.data;
     },
     update: async (dealerId, payload) => {
