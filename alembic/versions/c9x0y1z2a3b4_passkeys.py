@@ -1,13 +1,13 @@
 """Passkeys (huella/cara) para jugadores (aditiva)
 
 Revision ID: c9x0y1z2a3b4
-Revises: b8w9x0y1z2a3
+Revises: d0y1z2a3b4c5
 Create Date: 2026-11-08
 """
 from alembic import op
 
 revision = "c9x0y1z2a3b4"
-down_revision = "b8w9x0y1z2a3"
+down_revision = "d0y1z2a3b4c5"
 branch_labels = None
 depends_on = None
 
