@@ -253,12 +253,14 @@ async def operation_bi(
     )).scalars().all()
     # Costo de dealers de torneo por fecha (turnos cerrados).
     t_shifts = (await db.execute(
-        select(models.TournamentDealerShift).where(
+        select(models.TournamentDealerShift, services.tournament_shift_day())
+        .join(models.Tournament, models.Tournament.id == models.TournamentDealerShift.tournament_id)
+        .where(
             models.TournamentDealerShift.club_id == cid,
             models.TournamentDealerShift.end_time.isnot(None),
-            models.TournamentDealerShift.end_time >= desde_utc,
+            services.tournament_shift_day() >= desde_utc,
         )
-    )).scalars().all()
+    )).all()
 
     # Por fecha Colombia: rake bruto, gastos, neto, #mesas, #torneos
     noches = defaultdict(lambda: {"bruto": 0.0, "gastos": 0.0, "cash": 0, "torneos": 0, "jugadores": set()})
@@ -275,8 +277,8 @@ async def operation_bi(
         n["torneos"] += 1
         for p in t.players:
             if p.player_id: n["jugadores"].add(p.player_id)
-    for sh in t_shifts:
-        d = player_stats.col_date_of(sh.end_time, tz)
+    for sh, cuando in t_shifts:
+        d = player_stats.col_date_of(cuando, tz)
         elapsed_min = max(0, int((sh.end_time - sh.start_time).total_seconds() // 60))
         bd = services.shift_payment_breakdown(round(elapsed_min / 60.0, 2), sh.tournament_hourly_rate_cop or 0, 0, None)
         noches[d]["gastos"] += float(bd["club_payment"])

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { historyService } from '../api/services';
-import { formatMoney, parseServerDate, clubLocale, clubTimeZone } from '../utils/formatters';
+import { formatMoney, parseServerDate, serverDay, clubLocale, clubTimeZone } from '../utils/formatters';
 import {
   XMarkIcon,
   ClockIcon,
@@ -129,11 +129,12 @@ export default function KPIDashboard({ startDate, endDate, netPeriodo = null } =
     setLoadingHistory(true);
     try {
       const data = await historyService.getAll();
-      const desde = new Date(startDate); desde.setHours(0, 0, 0, 0);
-      const hasta = new Date(endDate); hasta.setHours(23, 59, 59, 999);
+      // Días del club, como los cuenta la card (no los del celular).
+      const desde = startDate.toLocaleDateString('sv-SE');
+      const hasta = endDate.toLocaleDateString('sv-SE');
       const enRango = (data || []).filter((it) => {
-        const f = parseServerDate(it.date || it.start_time || it.created_at);
-        return !isNaN(f) && f >= desde && f <= hasta;
+        const dia = serverDay(it.date);
+        return dia >= desde && dia <= hasta;
       });
       setHistoryItems(enRango);
     } catch (e) {
