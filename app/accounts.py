@@ -33,6 +33,7 @@ import hmac
 from datetime import datetime, timedelta
 
 from jose import JWTError, jwt
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -235,8 +236,8 @@ async def session_is_current(db: AsyncSession, user: models.User, claims: dict) 
       la cuenta está pendiente no hay login, así que toda sesión legítima es
       posterior a esa fecha.
     - el dueño que restablece su clave por correo: no deja fecha en su fila, sí
-      en audit_logs. Es la única consulta extra, solo para esas sesiones, y
-      desaparece cuando venzan."""
+      en audit_logs con su correo. Es la única consulta extra, solo para esas
+      sesiones del personal, y desaparece cuando venzan."""
     marks = claims.get("marks")
     if marks:
         return hmac.compare_digest(_mark(user), marks.get(str(user.id), ""))
@@ -246,11 +247,12 @@ async def session_is_current(db: AsyncSession, user: models.User, claims: dict) 
                  - timedelta(minutes=auth_utils.ACCESS_TOKEN_EXPIRE_MINUTES))
     if user.invitation_sent_at and issued_at < user.invitation_sent_at:
         return False
-    if user.role == models.UserRole.OWNER:
+    if user.email:
         reset = (await db.execute(
             select(models.AuditLog.id).where(
                 models.AuditLog.club_id == user.club_id,
                 models.AuditLog.action == AuditAction.PASSWORD_RESET,
+                func.lower(models.AuditLog.actor_email) == user.email.lower(),
                 models.AuditLog.created_at > issued_at,
             ).limit(1)
         )).scalars().first()

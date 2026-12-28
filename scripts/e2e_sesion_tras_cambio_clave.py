@@ -152,6 +152,11 @@ with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as c:
           estado(c, "/auth/me", anterior(nueva, 1 * DIA)) == 200)
     check("...y la anterior al cambio → 401", estado(c, "/auth/me", anterior(nueva, 5 * DIA)) == 401)
     check("el cambio del dueño no saca al personal", estado(c, "/auth/me", caja) == 200)
+    r = c.patch(f"/users/{uid}", json={"role": "owner"}, headers=auth(nueva))
+    assert r.status_code == 200, r.text
+    sql("UPDATE users SET invitation_sent_at = now() at time zone 'utc' - interval '10 days' WHERE id=$1", uid)
+    check("...ni a otro dueño del club con sesión anterior",
+          estado(c, "/auth/me", anterior(caja, 5 * DIA)) == 200)
 
     # --- 5. Un token con marcas, pero sin la de su propia cuenta, no abre ---
     ajeno = {**claims(nueva), "marks": {"999999": "x"}}
