@@ -40,7 +40,7 @@ def _decode_token(token: str) -> dict:
 
 
 async def get_token_claims(token: str = Depends(oauth2_scheme)) -> dict:
-    """Claims del access_token (los endpoints multi-cuenta necesitan `uids`)."""
+    """Claims del access_token (los endpoints multi-cuenta necesitan `marks`)."""
     return _decode_token(token)
 
 
