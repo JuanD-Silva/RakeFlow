@@ -69,7 +69,6 @@ export default function DealerPaymentsTable({ startISO, endISO }) {
     if (d.sessions_count > 0) parts.push(`${d.sessions_count} mesa${d.sessions_count !== 1 ? 's' : ''}`);
     if (d.tournaments_count > 0) parts.push(`${d.tournaments_count} torneo${d.tournaments_count !== 1 ? 's' : ''}`);
     parts.push(`${d.shifts_count} turno${d.shifts_count !== 1 ? 's' : ''}`);
-    if (d.covered_elsewhere > 0) parts.push(`${formatMoney(d.covered_elsewhere)} ya pagado en otro periodo`);
     return parts.join(' · ');
   };
 
@@ -80,7 +79,6 @@ export default function DealerPaymentsTable({ startISO, endISO }) {
   const PaidBadge = ({ d }) => {
     const base = "text-[11px] px-2 py-0.5 rounded-full uppercase font-bold whitespace-nowrap";
     if (d.pending < 0) return <span className={`${base} bg-red-900/60 text-red-200`}>Pagado de más</span>;
-    if (d.pending === 0 && d.covered_elsewhere > 0) return <span className={`${base} bg-blue-900/60 text-blue-200`}>Pagado en otro periodo</span>;
     if (d.pending === 0) return <span className={`${base} bg-green-700/60 text-green-200`}>✓ Pagado</span>;
     if (d.paid_external) return <span className={`${base} bg-blue-900/60 text-blue-200`}>Registrado en otro periodo</span>;
     return <span className={`${base} bg-amber-700/60 text-amber-200`}>Pendiente</span>;
@@ -253,9 +251,6 @@ function LiquidarModal({ dealer, startISO, endISO, onClose, onDone }) {
         <div className="bg-gray-900/50 border border-gray-700 rounded-lg p-3 text-xs text-gray-400 space-y-1">
           <div className="flex justify-between"><span>Pago club (periodo):</span><span className="font-mono text-white">{formatMoney(dealer.club_payment)}</span></div>
           <div className="flex justify-between"><span>Ya pagado:</span><span className="font-mono text-green-400">{formatMoney(dealer.paid)}</span></div>
-          {dealer.covered_elsewhere > 0 && (
-            <div className="flex justify-between"><span>Pagado en otro periodo:</span><span className="font-mono text-green-400">{formatMoney(dealer.covered_elsewhere)}</span></div>
-          )}
           <div className="flex justify-between font-bold"><span>Pendiente:</span><span className="font-mono text-orange-400">{formatMoney(dealer.pending)}</span></div>
         </div>
 

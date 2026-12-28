@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, desc, literal, null, or_, and_
+from sqlalchemy import func, desc, or_, and_
 from typing import List
 from datetime import datetime, timedelta, time
 from zoneinfo import ZoneInfo
@@ -607,48 +607,6 @@ async def get_mixed_history(
 # ---------------------------------------------------------
 # PAGOS A DEALERS EN UN RANGO (diario / semanal / mensual)
 # ---------------------------------------------------------
-async def _dealer_balances(db: AsyncSession, club_id: int, dealer_ids: list[int]) -> dict[int, float]:
-    """Lo que el club le debe hoy a cada dealer en TODA su historia: turnos cerrados
-    menos pagos, sin importar en qué periodo se registró cada cosa. Un pago en una mesa
-    todavía abierta resta solo hasta lo ya ganado en ella: el resto es un adelanto."""
-    balance = {d_id: 0.0 for d_id in dealer_ids}
-    earned_at: dict = {}  # (dealer, mesa) -> pago de sus turnos cerrados
-    for model, place, rate, pct, rake in (
-        (models.DealerShift, models.DealerShift.session_id, models.DealerShift.hourly_rate_cop,
-         models.DealerShift.rake_pct, models.DealerShift.declared_rake),
-        (models.TournamentDealerShift, null(), models.TournamentDealerShift.tournament_hourly_rate_cop,
-         literal(0), literal(0)),
-    ):
-        rows = (await db.execute(
-            select(model.dealer_id, place, model.start_time, model.end_time, rate, pct, rake).where(
-                model.club_id == club_id,
-                model.dealer_id.in_(dealer_ids),
-                model.end_time.isnot(None),
-            )
-        )).all()
-        for d_id, session_id, start, end, hourly, rake_pct, declared in rows:
-            hours = round(max(0, int((end - start).total_seconds() // 60)) / 60.0, 2)
-            pay = services.shift_payment(hours, hourly or 0, rake_pct or 0, declared)
-            balance[d_id] += pay
-            earned_at[d_id, session_id] = earned_at.get((d_id, session_id), 0.0) + pay
-
-    open_session = and_(
-        models.Session.id == models.DealerPayout.session_id,
-        models.Session.club_id == club_id,
-        models.Session.status != models.SessionStatus.CLOSED,
-    )
-    paid = (await db.execute(
-        select(models.DealerPayout.dealer_id, models.Session.id, func.sum(models.DealerPayout.amount))
-        .outerjoin(models.Session, open_session)
-        .where(models.DealerPayout.club_id == club_id, models.DealerPayout.dealer_id.in_(dealer_ids))
-        .group_by(models.DealerPayout.dealer_id, models.Session.id)
-    )).all()
-    for d_id, open_id, total in paid:
-        total = float(total or 0)
-        balance[d_id] -= min(total, earned_at.get((d_id, open_id), 0.0)) if open_id else total
-    return balance
-
-
 @router.get("/dealer-payments")
 async def get_dealer_payments(
     start_date: str = None,
@@ -659,78 +617,59 @@ async def get_dealer_payments(
 ):
     """
     Reporte de cuánto se le debe pagar a cada dealer en un rango.
-    Agrega los turnos CERRADOS y las propinas asignadas. Un turno, y un pago
-    hecho en la mesa, cuentan el día en que cerró su mesa o torneo (igual que el
-    gasto en Caja); mientras siga abierto, por su propia hora.
-    Pago del club = horas x tarifa + % del rake (snapshot por turno).
+    Agrega los turnos CERRADOS (end_time dentro del rango) y las propinas
+    asignadas. Pago del club = horas x tarifa + % del rake (snapshot por turno).
     Las propinas se reportan aparte (son del dealer, no las paga el club).
     """
+    # OJO: con fechas, los días cortan a medianoche UTC (7 p. m. en Colombia), no en la
+    # hora del club como el resto de Caja. Es a propósito: mover el corte cambia de
+    # periodo turnos ya liquidados y los volvería a pedir. Primero hay que enlazar cada
+    # pago con sus turnos.
     # 1. Rango (default: mes en curso, hora Colombia)
     if not start_date or not end_date:
         start_dt = _start_of_month_col_as_utc(player_stats.club_tz(current_club))
         end_dt = datetime.utcnow()
-        last_day = datetime.now(player_stats.club_tz(current_club)).date()
-        first_day = last_day.replace(day=1)
     else:
-        start_dt, end_dt = _club_range(start_date, end_date, current_club)
-        first_day = datetime.strptime(start_date, "%Y-%m-%d").date()
-        last_day = datetime.strptime(end_date, "%Y-%m-%d").date()
-    # period_start/period_end de un pago son fechas del club, sin hora: se comparan
-    # con las fechas del rango, no con los instantes UTC.
-    period_from = datetime.combine(first_day, time.min)
-    period_to = datetime.combine(last_day, time.max)
+        start_dt = datetime.combine(datetime.strptime(start_date, "%Y-%m-%d").date(), time.min)
+        end_dt = datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max)
 
-    # 2. Turnos cerrados del club en el rango (por el cierre de su mesa)
-    shift_day = func.coalesce(models.Session.end_time, models.DealerShift.end_time)
+    # 2. Turnos cerrados del club en el rango (por end_time)
     shifts_stmt = (
         select(models.DealerShift, models.Dealer.name, models.Dealer.is_active)
         .join(models.Dealer, models.Dealer.id == models.DealerShift.dealer_id)
-        .join(models.Session, models.Session.id == models.DealerShift.session_id)
         .where(
             models.DealerShift.club_id == current_club.id,
             models.DealerShift.end_time.isnot(None),
-            shift_day >= start_dt,
-            shift_day <= end_dt,
+            models.DealerShift.end_time >= start_dt,
+            models.DealerShift.end_time <= end_dt,
         )
         .order_by(models.DealerShift.start_time)
     )
     shift_rows = (await db.execute(shifts_stmt)).all()
 
     # 2.b Turnos de TORNEO cerrados en el rango (Fase 2): pago = horas × tarifa torneo.
-    t_shift_day = services.tournament_shift_day()
     t_shift_rows = (await db.execute(
         select(models.TournamentDealerShift, models.Dealer.name, models.Dealer.is_active)
         .join(models.Dealer, models.Dealer.id == models.TournamentDealerShift.dealer_id)
-        .join(models.Tournament, models.Tournament.id == models.TournamentDealerShift.tournament_id)
         .where(
             models.TournamentDealerShift.club_id == current_club.id,
             models.TournamentDealerShift.end_time.isnot(None),
-            t_shift_day >= start_dt,
-            t_shift_day <= end_dt,
+            models.TournamentDealerShift.end_time >= start_dt,
+            models.TournamentDealerShift.end_time <= end_dt,
         )
     )).all()
 
-    # 3. Propinas asignadas a dealers en el rango (el día en que cerró su mesa o
-    #    torneo, junto al turno; si sigue abierto, por su hora).
+    # 3. Propinas asignadas a dealers en el rango (por timestamp).
     #    Join a Dealer para acotar al club (defensa tenant en la propia query).
-    tip_day = func.coalesce(models.Session.end_time, models.Tournament.end_time, models.Transaction.timestamp)
     tips_stmt = (
         select(models.Transaction.dealer_id, func.sum(models.Transaction.amount))
         .join(models.Dealer, models.Dealer.id == models.Transaction.dealer_id)
-        .outerjoin(models.Session, and_(
-            models.Session.id == models.Transaction.session_id,
-            models.Session.club_id == current_club.id,
-        ))
-        .outerjoin(models.Tournament, and_(
-            models.Tournament.id == models.Transaction.tournament_id,
-            models.Tournament.club_id == current_club.id,
-        ))
         .where(
             models.Transaction.type == models.TransactionType.TIP,
             models.Transaction.dealer_id.isnot(None),
             models.Dealer.club_id == current_club.id,
-            tip_day >= start_dt,
-            tip_day <= end_dt,
+            models.Transaction.timestamp >= start_dt,
+            models.Transaction.timestamp <= end_dt,
         )
         .group_by(models.Transaction.dealer_id)
     )
@@ -744,28 +683,21 @@ async def get_dealer_payments(
     #       "Pendiente" para siempre y el pago aparecia en una semana sin
     #       devengo). Un pago que desborda el rango (registrado a nivel mes y
     #       miramos la semana) no suma pero AVISA, para no re-registrarlo.
-    #     - Pago SIN periodo (pago en la mesa, session_id): el dia en que cerro la
-    #       mesa, junto a los turnos que paga; si sigue abierta, por paid_at.
-    paid_day = func.coalesce(models.Session.end_time, models.DealerPayout.paid_at)
+    #     - Pago SIN periodo (pago en la mesa, session_id): por paid_at.
     payouts_rows = (await db.execute(
-        select(models.DealerPayout)
-        .outerjoin(models.Session, and_(
-            models.Session.id == models.DealerPayout.session_id,
-            models.Session.club_id == current_club.id,
-        ))
-        .where(
+        select(models.DealerPayout).where(
             models.DealerPayout.club_id == current_club.id,
             or_(
                 and_(
                     models.DealerPayout.period_start.isnot(None),
                     models.DealerPayout.period_end.isnot(None),
-                    models.DealerPayout.period_end >= period_from,
-                    models.DealerPayout.period_start <= period_to,
+                    models.DealerPayout.period_end >= start_dt,
+                    models.DealerPayout.period_start <= end_dt,
                 ),
                 and_(
                     models.DealerPayout.period_start.is_(None),
-                    paid_day >= start_dt,
-                    paid_day <= end_dt,
+                    models.DealerPayout.paid_at >= start_dt,
+                    models.DealerPayout.paid_at <= end_dt,
                 ),
             ),
         )
@@ -775,7 +707,7 @@ async def get_dealer_payments(
     for p in payouts_rows:
         if p.period_start is None:
             paid_by_dealer[p.dealer_id] = paid_by_dealer.get(p.dealer_id, 0.0) + float(p.amount or 0)
-        elif p.period_start >= period_from and p.period_end <= period_to:
+        elif p.period_start >= start_dt and p.period_end <= end_dt:
             paid_by_dealer[p.dealer_id] = paid_by_dealer.get(p.dealer_id, 0.0) + float(p.amount or 0)
         else:
             external_by_dealer.add(p.dealer_id)
@@ -849,12 +781,6 @@ async def get_dealer_payments(
                 "hour_payment": 0, "rake_commission": 0, "club_payment": 0,
             }
 
-    # Un turno puede cambiar de periodo después de pagado: se liquida con la mesa abierta
-    # y esta cierra pasada la medianoche. Por eso nunca se pide más de lo que se le debe
-    # en total: sin este tope se pagaría dos veces.
-    owed = [d_id for d_id, d in dealers.items() if d["club_payment"] > paid_by_dealer.get(d_id, 0)]
-    balances = await _dealer_balances(db, current_club.id, owed) if owed else {}
-
     result = []
     summary = {"total_hours": 0.0, "club_payment": 0, "tips": 0, "grand_total": 0,
                "paid": 0, "pending": 0, "dealers_count": 0}
@@ -866,11 +792,6 @@ async def get_dealer_payments(
         # SIN clamp: si se liquido de mas, se dice (igual que el ledger de
         # socios); esconderlo era un sobrepago silencioso.
         pending = club_payment - paid
-        covered_elsewhere = 0
-        if pending > 0 and d["dealer_id"] not in external_by_dealer:
-            capped = max(0, min(pending, round(balances.get(d["dealer_id"], 0))))
-            covered_elsewhere = pending - capped
-            pending = capped
         hours = round(d["total_minutes"] / 60.0, 1)
         result.append({
             "dealer_id": d["dealer_id"],
@@ -887,8 +808,6 @@ async def get_dealer_payments(
             "grand_total": club_payment + tips,
             "paid": paid,
             "pending": pending,
-            # Parte de este periodo que ya cubrió un pago registrado en otro.
-            "covered_elsewhere": covered_elsewhere,
             # Tiene un pago registrado en un periodo que desborda este rango
             # (ej. liquidado a nivel mes y miramos la semana): no suma, avisa.
             "paid_external": d["dealer_id"] in external_by_dealer,
