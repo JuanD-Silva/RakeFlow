@@ -48,6 +48,7 @@ CON_BACKEND = [
     "e2e_club_info_tables.py", "e2e_jackpot_publico.py", "e2e_multi_cuenta.py", "e2e_players_insights.py",
     "e2e_push.py", "e2e_push_triggers.py", "e2e_reto_escalonado.py",
     "e2e_cambio_cuenta.py",
+    "e2e_sesion_tras_cambio_clave.py",
 ]
 # No se automatizan: se informan en cada corrida con su motivo.
 EXCLUIDOS = {

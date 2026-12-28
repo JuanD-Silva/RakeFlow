@@ -137,7 +137,7 @@ with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as c:
 
     # --- 5. Sesiones anteriores a este control (token sin `marks`) ---
     viejo = {k: v for k, v in claims(tA2).items() if k != "marks"}
-    viejo.update(uids=[uA, uB], exp=datetime.utcnow() + timedelta(days=20))
+    viejo.update(uids=[uA, uB], exp=datetime.utcnow() + timedelta(days=30))  # recién emitida
     t_viejo = jwt.encode(viejo, SECRET_KEY, algorithm="HS256")
     check("la sesión anterior sigue abierta",
           c.get("/player/my-profile", headers=auth(t_viejo)).status_code == 200)
