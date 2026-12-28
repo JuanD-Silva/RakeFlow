@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FingerPrintIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { passkeyService } from '../api/services';
 import {
-  createPasskey, isCancel, localPasskey, passkeyAvailable, passkeyError,
+  createPasskey, identifyPasskey, isCancel, localPasskeys, passkeyAvailable, passkeyError,
 } from '../utils/passkey';
 
 // "Entra con tu huella o tu cara": ofrecimiento en el panel del jugador.
@@ -13,21 +13,24 @@ import {
 // antes hay que esperar al servidor el permiso se pierde. Por eso las opciones
 // se piden al confirmar la clave y la huella se pide en el toque siguiente.
 //
-// No aparece si: el dispositivo no tiene huella/cara, ya está activa en este
-// celular, o la persona dijo "Ahora no" hace menos de 30 días.
-export default function PasskeyOffer() {
-  const [step, setStep] = useState('hidden'); // hidden | offer | password | ready | done
+// No aparece si: el dispositivo no tiene huella/cara, ya hay una de esta cuenta
+// en este celular (la de otra persona no cuenta), o la persona dijo "Ahora no" hace menos de 30 días.
+export default function PasskeyOffer({ mine, onChange }) {
+  const [step, setStep] = useState('hidden'); // hidden | offer | password | ready | identify | done
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(null); // {challenge_id, options}
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Se decide UNA vez, al saber qué hay en este celular: después de "Quitar" no
+  // se vuelve a ofrecer hasta la próxima visita.
+  const decided = useRef(false);
   useEffect(() => {
-    if (localPasskey.get() || localPasskey.dismissedRecently()) return undefined;
-    let cancelled = false;
-    passkeyAvailable().then((ok) => { if (ok && !cancelled) setStep('offer'); });
-    return () => { cancelled = true; };
-  }, []);
+    if (mine === null || decided.current) return;
+    decided.current = true;
+    if (mine.length || localPasskeys.dismissedRecently()) return;
+    passkeyAvailable().then((ok) => { if (ok) setStep('offer'); });
+  }, [mine]);
 
   useEffect(() => {
     if (step !== 'done') return undefined;
@@ -37,7 +40,7 @@ export default function PasskeyOffer() {
 
   if (step === 'hidden') return null;
 
-  const dismiss = () => { localPasskey.dismiss(); setStep('hidden'); };
+  const dismiss = () => { localPasskeys.dismiss(); setStep('hidden'); };
 
   const confirmPassword = async (e) => {
     e.preventDefault();
@@ -54,26 +57,45 @@ export default function PasskeyOffer() {
     }
   };
 
+  const finish = (credentialId) => {
+    localPasskeys.add(credentialId);
+    onChange();
+    setStep('done');
+  };
+
+  // El celular ya tenía una huella de esta cuenta, pero se perdió la marca local:
+  // hay que saber cuál es, para que "Quitar" no toque las de otros celulares.
+  const recognize = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { rp, excludeCredentials } = pending.options;
+      finish(await identifyPasskey({ rpId: rp.id, candidates: excludeCredentials }));
+    } catch {
+      setStep('identify');
+      setError('Este celular ya tenía tu huella. Toca el botón para reconocerla.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const scanBiometric = async () => {
     setBusy(true);
     setError('');
     try {
       const credential = await createPasskey(pending.options);
       const res = await passkeyService.registerVerify(pending.challenge_id, credential);
-      localPasskey.set({ id: res.credential_id });
-      setStep('done');
+      finish(res.credential_id);
     } catch (err) {
       if (err?.name === 'InvalidStateError') {
-        // Este celular ya tenía la huella de esta cuenta: queda activa igual.
-        localPasskey.set({ id: null });
-        setStep('done');
+        await recognize();
       } else if (isCancel(err)) {
         setError('Se canceló. Toca el botón otra vez cuando estés listo.');
       } else {
-        const { code, message } = passkeyError(err, 'No pudimos activar la huella. Intenta de nuevo.');
+        const { message } = passkeyError(err, 'No pudimos activar la huella. Intenta de nuevo.');
         setError(message);
-        // El intento se gastó o venció: hay que pedir uno nuevo con la clave.
-        if (code === 'challenge_expired' || code === 'verify_failed') { setPending(null); setStep('password'); }
+        // Si el servidor respondió, el intento ya se gastó: se pide uno nuevo con la clave.
+        if (err?.response) { setPending(null); setStep('password'); }
       }
     } finally {
       setBusy(false);
@@ -98,12 +120,12 @@ export default function PasskeyOffer() {
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-white leading-tight">Entra con tu huella o tu cara</p>
           <p className="text-[11px] text-emerald-200/80 leading-snug mt-0.5">
-            {step === 'ready'
+            {step === 'ready' || step === 'identify'
               ? 'Toca el botón y pon tu huella o mira la cámara.'
               : 'La próxima vez entras sin escribir la clave.'}
           </p>
         </div>
-        {step !== 'ready' && (
+        {step !== 'ready' && step !== 'identify' && (
           <button onClick={dismiss} aria-label="Ahora no" className="rf-tap -mr-1 -mt-1 p-1.5 text-gray-400 hover:text-white">
             <XMarkIcon className="w-4 h-4" />
           </button>
@@ -139,10 +161,10 @@ export default function PasskeyOffer() {
         </form>
       )}
 
-      {step === 'ready' && (
-        <button onClick={scanBiometric} disabled={busy} className="rf-tap mt-3 w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-bold py-2.5">
+      {(step === 'ready' || step === 'identify') && (
+        <button onClick={step === 'ready' ? scanBiometric : recognize} disabled={busy} className="rf-tap mt-3 w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-bold py-2.5">
           <FingerPrintIcon className="w-5 h-5" aria-hidden="true" />
-          {busy ? 'Esperando al celular…' : 'Usar huella o cara'}
+          {busy ? 'Esperando al celular…' : step === 'ready' ? 'Usar huella o cara' : 'Reconocer mi huella'}
         </button>
       )}
 
@@ -152,40 +174,27 @@ export default function PasskeyOffer() {
 }
 
 // Pie del panel: dónde se ve (y se quita) la huella de ESTE celular.
-export function PasskeyDeviceStatus() {
-  const [active, setActive] = useState(() => Boolean(localPasskey.get()));
+export function PasskeyDeviceStatus({ mine, onRemove }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
-  // Se entera al instante cuando la oferta de arriba activa la huella.
-  useEffect(() => {
-    const sync = () => setActive(Boolean(localPasskey.get()));
-    window.addEventListener('rf-passkey', sync);
-    return () => window.removeEventListener('rf-passkey', sync);
-  }, []);
-
-  if (!active && !msg) return null;
-  if (!active) return <p role="status" className="text-[11px] text-gray-500 mb-2">{msg}</p>;
+  if (!mine?.length) return msg ? <p role="status" className="text-[11px] text-gray-500 mb-2">{msg}</p> : null;
 
   const remove = async () => {
     setBusy(true);
+    setMsg('');
     try {
-      const { passkeys = [] } = await passkeyService.list();
-      const mine = localPasskey.get()?.id;
-      // Sin id local (ya estaba activa al activarla): se quitan todas las de la cuenta.
-      const targets = mine ? passkeys.filter((p) => p.credential_id === mine) : passkeys;
-      for (const p of targets) await passkeyService.remove(p.id);
-      localPasskey.clear();
-      setActive(false);
+      await onRemove();
       setMsg('Quitamos la huella de este celular. Entras con tu clave.');
     } catch {
-      setMsg('');
+      setMsg('No pudimos quitar la huella. Intenta de nuevo.');
     } finally {
       setBusy(false);
     }
   };
 
   return (
+    <>
     <p className="text-[11px] text-gray-500 mb-2 flex items-center justify-center gap-1.5">
       <FingerPrintIcon className="w-3.5 h-3.5" aria-hidden="true" />
       Huella activa en este celular ·
@@ -193,5 +202,7 @@ export function PasskeyDeviceStatus() {
         {busy ? 'Quitando…' : 'Quitar'}
       </button>
     </p>
+    {msg && <p role="alert" className="text-[11px] text-red-300 mb-2">{msg}</p>}
+    </>
   );
 }

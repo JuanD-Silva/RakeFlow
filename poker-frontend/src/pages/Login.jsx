@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { authService, passkeyService } from '../api/services';
-import { getPasskey, isCancel, localPasskey, passkeyAvailable, passkeyError } from '../utils/passkey';
+import { getPasskey, isCancel, localPasskeys, passkeyAvailable, passkeyError } from '../utils/passkey';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_META } from '../utils/accountMeta';
 import {
@@ -42,7 +42,7 @@ export default function Login() {
   }, []);
 
   useEffect(() => {
-    if (!localPasskey.get()) return undefined;
+    if (!localPasskeys.ids().length) return undefined;
     let cancelled = false;
     let timer;
     passkeyAvailable().then((ok) => {
@@ -107,6 +107,7 @@ export default function Login() {
     // huella (el toque "se vence" esperando al servidor): ahí se avisa en vez
     // de callar como en una cancelación normal.
     let fetchedInTap = false;
+    let credential = null;
     try {
       let opts = pkOpts.current;
       pkOpts.current = null; // un desafío, un intento
@@ -114,8 +115,9 @@ export default function Login() {
         fetchedInTap = true;
         opts = await passkeyService.loginOptions();
       }
-      const credential = await getPasskey(opts.options);
+      credential = await getPasskey(opts.options);
       const data = await passkeyService.loginVerify(credential);
+      localPasskeys.add(credential.rawId);
       if (data.multi_account) {
         setAccounts(data.accounts);
         setSelectToken(data.select_token);
@@ -129,9 +131,9 @@ export default function Login() {
       } else {
         const { code, message } = passkeyError(err, 'No pudimos entrar con la huella. Entra con tu clave.');
         if (code === 'passkey_unknown' || code === 'passkey_revoked') {
-          // Ya no sirve en este celular: fuera el botón, vuelve la clave.
-          localPasskey.clear();
-          setPasskeyReady(false);
+          // Esa ya no sirve. Si este celular no tiene otra, fuera el botón.
+          localPasskeys.remove(credential.rawId);
+          setPasskeyReady(localPasskeys.ids().length > 0);
         }
         setError(message);
       }

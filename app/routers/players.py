@@ -526,6 +526,7 @@ async def reset_player_access(
     # La cuenta puede pasar a otra persona: que no vea ni borre las huellas del
     # dueño anterior (abrirla ya no podían: cambió la clave).
     await db.execute(delete(models.PasskeyCredential).where(models.PasskeyCredential.user_id == user.id))
+    await db.execute(delete(models.PasskeyChallenge).where(models.PasskeyChallenge.user_id == user.id))
     user.invitation_token = code
     user.invitation_expires_at = datetime.utcnow() + timedelta(hours=24)
     user.invitation_sent_at = datetime.utcnow()

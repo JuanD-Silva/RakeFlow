@@ -9,6 +9,7 @@ import InstallAppBanner from '../components/InstallAppBanner';
 import AccountSwitcher from '../components/AccountSwitcher';
 import PushToggle from '../components/PushToggle';
 import PasskeyOffer, { PasskeyDeviceStatus } from '../components/PasskeyOffer';
+import { useDevicePasskeys } from '../hooks/useDevicePasskeys';
 import { cop, signCop, fmtDate, monthName, setRegional } from '../utils/formatters';
 
 // Panel del Jugador (clon estructural de DealerWorkspace: móvil-first, max-w-md,
@@ -118,6 +119,7 @@ const GridSkeleton = () => (
 
 export default function PlayerWorkspace() {
   const { logout } = useAuth();
+  const passkeys = useDevicePasskeys();
   const [tab, setTab] = useState('inicio');
   // Con el scroll interno (app-shell), cambiar de pestaña vuelve arriba —
   // como una app nativa (antes el scroll del documento quedaba a mitad).
@@ -169,7 +171,7 @@ export default function PlayerWorkspace() {
 
         <InstallAppBanner />
         <PushToggle />
-        <PasskeyOffer />
+        <PasskeyOffer mine={passkeys.mine} onChange={passkeys.refresh} />
 
         {/* flex-1 empuja el footer al fondo cuando el contenido es corto (Ranking),
             sin afectar las vistas largas (Inicio). */}
@@ -181,7 +183,7 @@ export default function PlayerWorkspace() {
         </div>
 
         <footer className="mt-10 text-center">
-          <PasskeyDeviceStatus />
+          <PasskeyDeviceStatus mine={passkeys.mine} onRemove={passkeys.remove} />
           <p className="text-[10px] text-gray-600 font-black tracking-[0.25em] uppercase">RakeFlow</p>
         </footer>
       </div>

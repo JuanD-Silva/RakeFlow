@@ -4,7 +4,7 @@
 // del teléfono se serializa de vuelta. (PublicKeyCredential.toJSON y
 // parseCreationOptionsFromJSON no existen en iOS 16, por eso va a mano.)
 
-const FLAG = 'rf_passkey';             // {id: credential_id|null} — este celular tiene huella activa
+const FLAG = 'rf_passkey';             // [credential_id, …] — huellas activadas en este celular
 const DISMISSED = 'rf_passkey_dismissed'; // timestamp del "Ahora no"
 const REOFFER_MS = 30 * 24 * 3600 * 1000;
 
@@ -82,23 +82,40 @@ export async function getPasskey(options) {
   };
 }
 
+// ¿Cuál de estas huellas es la de ESTE celular? El celular solo responde por las
+// que tiene guardadas. La firma no se usa para entrar: por eso el desafío es local.
+export async function identifyPasskey({ rpId, candidates }) {
+  if (candidates.length === 1) return candidates[0].id;
+  const challenge = bufToB64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
+  const cred = await getPasskey({
+    challenge, rpId, allowCredentials: candidates, userVerification: 'required', timeout: 120000,
+  });
+  return cred.rawId;
+}
+
 // La persona canceló o el sistema no dejó (sin huella registrada, tiempo agotado).
 export const isCancel = (e) => e?.name === 'NotAllowedError' || e?.name === 'AbortError';
 
-// Marca local: el botón "Entrar con huella" del login solo aparece en el
-// celular donde se activó (en un PC o en el celular de otra persona no estorba).
+// Las huellas activadas en ESTE celular (credential_id). Pueden ser de varias
+// personas: el celular se presta. El login muestra "Entrar con huella" si hay
+// alguna; el panel cruza la lista con el servidor para saber cuál es de quien
+// está adentro (ver hooks/useDevicePasskeys).
 // Todo con try/catch: Safari privado puede lanzar al tocar localStorage.
-export const localPasskey = {
-  get() {
-    try { return JSON.parse(localStorage.getItem(FLAG) || 'null'); } catch { return null; }
+export const localPasskeys = {
+  ids() {
+    try {
+      const v = JSON.parse(localStorage.getItem(FLAG) || '[]');
+      return Array.isArray(v) ? v : [];
+    } catch { return []; }
   },
-  set(value) {
-    try { localStorage.setItem(FLAG, JSON.stringify(value)); } catch { /* sin storage: sin botón */ }
-    window.dispatchEvent(new Event('rf-passkey'));
+  save(ids) {
+    try {
+      if (ids.length) localStorage.setItem(FLAG, JSON.stringify(ids));
+      else localStorage.removeItem(FLAG);
+    } catch { /* sin storage: sin botón */ }
   },
-  clear() {
-    try { localStorage.removeItem(FLAG); } catch { /* nada que limpiar */ }
-  },
+  add(id) { this.save([...new Set([...this.ids(), id])]); },
+  remove(id) { this.save(this.ids().filter((x) => x !== id)); },
   dismissedRecently() {
     try {
       const at = Number(localStorage.getItem(DISMISSED) || 0);

@@ -38,9 +38,10 @@ import os
 import time
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import cast, delete, or_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -52,7 +53,6 @@ from webauthn import (
     verify_registration_response,
 )
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
-from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
     AuthenticatorAttachment,
     AuthenticatorSelectionCriteria,
@@ -65,7 +65,7 @@ from .. import accounts, auth_utils, models
 from ..audit import AuditAction, log_action, log_standalone
 from ..dependencies import get_current_user, get_db, get_token_claims
 from ..rate_limit import client_ip, limiter, login_failures
-from .auth import _issue_for_account, _session_uids
+from .auth import _issue_for_account
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,9 @@ ORIGINS = [o.strip() for o in os.getenv(
 RP_NAME = "RakeFlow"
 CHALLENGE_MINUTES = 5
 MAX_PASSKEYS_PER_USER = 10
+MAX_DB_INT = 2**31 - 1
+MAX_CREDENTIAL_ID_BYTES = 1023  # tope del estándar WebAuthn
+TRANSPORTS = {"internal", "hybrid", "usb", "nfc", "ble", "smart-card"}
 
 player_router = APIRouter(prefix="/player/passkeys", tags=["Passkeys"])
 auth_router = APIRouter(prefix="/auth/passkey", tags=["Passkeys"])
@@ -180,6 +183,21 @@ async def _consume_register_challenge(db: AsyncSession, challenge_id: int, user_
     return row
 
 
+def _opens_any(users: list[models.User]):
+    """Filtro SQL: passkeys que HOY abren alguna de estas cuentas (mismo criterio
+    que valid_accounts: cuenta + huella digital de su clave actual). Es lo que
+    decide qué ve y quita una sesión: ni de qué cuenta se registró, ni las del
+    dueño anterior de una cuenta que cambió de manos."""
+    opens = cast(models.PasskeyCredential.opens, JSONB)
+    return or_(*[opens.contains([{"uid": u.id, "fp": password_fp(u.hashed_password)}]) for u in users])
+
+
+async def _session_accounts(db: AsyncSession, claims: dict, user: models.User) -> list[models.User]:
+    """Las cuentas que abrió la clave de esta sesión y siguen vigentes."""
+    others = await accounts.accounts_still_open(db, claims.get("marks"))
+    return [user] + [u for u in others if u.id != user.id]
+
+
 async def valid_accounts(db: AsyncSession, opens: list) -> list[models.User]:
     """Las cuentas de JUGADOR de `opens` que siguen activas y con la MISMA
     clave que cuando se activó la huella."""
@@ -202,15 +220,34 @@ async def valid_accounts(db: AsyncSession, opens: list) -> list[models.User]:
     return [u for u in users if fp_by_uid.get(u.id) and password_fp(u.hashed_password) == fp_by_uid[u.id]]
 
 
+async def _only_deactivated(db: AsyncSession, opens: list) -> bool:
+    """¿Alguna cuenta conserva la clave pero está desactivada?"""
+    fps = {o["uid"]: o["fp"] for o in opens or []}
+    users = (await db.execute(
+        select(models.User).where(
+            models.User.id.in_(list(fps)),
+            models.User.is_active.isnot(True),
+            models.User.role == models.UserRole.PLAYER,
+        )
+    )).scalars().all()
+    return any(password_fp(u.hashed_password) == fps[u.id] for u in users if u.hashed_password)
+
+
 # ---------------------------------------------------------------------------
 # ACTIVAR (jugador con sesión)
 # ---------------------------------------------------------------------------
 class RegisterOptionsIn(BaseModel):
     password: str = Field(..., min_length=1, max_length=200)
 
+    @field_validator("password", mode="before")
+    @classmethod
+    def _texto_valido(cls, v):
+        # Un carácter imposible ("\ud800") rompería hasta la respuesta de error.
+        return v.encode("utf-8", "replace").decode() if isinstance(v, str) else v
+
 
 class CredentialIn(BaseModel):
-    challenge_id: int
+    challenge_id: int = Field(..., ge=1, le=MAX_DB_INT)
     credential: dict
 
 
@@ -247,9 +284,12 @@ async def register_options(
         # 400 (no 401): el interceptor del front cierra sesión con un 401.
         raise _err(400, "bad_password", "Esa no es tu clave. Revísala e intenta de nuevo.")
 
+    login_failures.reset(throttle_key)
+
+    # Solo las que TODAVÍA abren esta cuenta: con una vieja (cambió la clave) el
+    # teléfono diría "ya está activa" y la huella nunca volvería a servir.
     existing = (await db.execute(
-        select(models.PasskeyCredential)
-        .where(models.PasskeyCredential.user_id == user.id)
+        select(models.PasskeyCredential.credential_id).where(_opens_any([user]))
     )).scalars().all()
     if len(existing) >= MAX_PASSKEYS_PER_USER:
         raise _err(400, "too_many", "Ya tienes muchos dispositivos con huella. Quita alguno primero.")
@@ -268,12 +308,7 @@ async def register_options(
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
         # Si este teléfono ya tiene una passkey de esta cuenta, no se duplica.
-        # Solo las que TODAVÍA la abren: con una vieja (cambió la clave) el
-        # teléfono diría "ya está activa" y la huella nunca volvería a servir.
-        exclude_credentials=[
-            PublicKeyCredentialDescriptor(id=base64url_to_bytes(c.credential_id)) for c in existing
-            if any(o.get("uid") == user.id and o.get("fp") == password_fp(user.hashed_password)
-                   for o in c.opens or [])],
+        exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(c)) for c in existing],
     )
     opens = [{"uid": u.id, "fp": password_fp(u.hashed_password)} for u in opened]
     challenge_id = await _new_challenge(db, purpose="register", challenge=opts.challenge,
@@ -300,8 +335,22 @@ async def register_verify(
             expected_origin=ORIGINS,
             require_user_verification=True,
         )
-    except (WebAuthnException, ValueError, KeyError, TypeError):
+    except Exception:
+        # Amplio a propósito: con datos malformados la librería lanza de todo.
+        logger.info("passkey_register_verify_failed", exc_info=True)
         raise _err(400, "verify_failed", "No pudimos verificar la huella. Intenta de nuevo.")
+    if not 1 <= len(verified.credential_id) <= MAX_CREDENTIAL_ID_BYTES:
+        raise _err(400, "bad_credential", "La respuesta del teléfono vino incompleta.")
+
+    # De a una activación por cuenta: así el tope vale aunque lleguen varias a la
+    # vez. Se relee la fila: si la clave cambió desde que se pidió el desafío,
+    # esta huella ya no debe quedar activa.
+    user = (await db.execute(
+        select(models.User).where(models.User.id == user.id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalars().first()
+    if user is None or user.id not in {u.id for u in await valid_accounts(db, row.opens)}:
+        raise _err(400, "challenge_expired", "Se venció el intento. Vuelve a intentarlo.")
 
     cred_id = bytes_to_base64url(verified.credential_id)
     taken = (await db.execute(
@@ -311,20 +360,30 @@ async def register_verify(
         if taken.user_id != user.id:
             raise _err(409, "taken", "Esa huella ya está registrada en otra cuenta.")
         return {"id": taken.id, "credential_id": cred_id, "device_label": taken.device_label}
+    active = (await db.execute(
+        select(models.PasskeyCredential.id).where(_opens_any([user]))
+    )).scalars().all()
+    if len(active) >= MAX_PASSKEYS_PER_USER:
+        raise _err(400, "too_many", "Ya tienes muchos dispositivos con huella. Quita alguno primero.")
 
-    transports = (data.credential.get("response") or {}).get("transports") or []
+    transports = data.credential["response"].get("transports")
+    transports = [t for t in transports if isinstance(t, str) and t in TRANSPORTS] if isinstance(transports, list) else []
     label = device_label(request.headers.get("user-agent", ""))
     pk = models.PasskeyCredential(
         user_id=user.id,
         credential_id=cred_id,
         public_key=bytes_to_base64url(verified.credential_public_key),
         sign_count=verified.sign_count,
-        transports=",".join(t for t in transports if isinstance(t, str))[:200] or None,
+        transports=",".join(sorted(set(transports))) or None,
         device_label=label,
         opens=row.opens or [],
     )
     db.add(pk)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:  # otra cuenta registró la misma credencial a la vez
+        await db.rollback()
+        raise _err(409, "taken", "Esa huella ya está registrada en otra cuenta.")
     club = await db.get(models.Club, user.club_id)
     if club:
         await log_action(db, club=club, user=user, action=AuditAction.PASSKEY_ADDED, request=request,
@@ -340,11 +399,11 @@ async def list_passkeys(
     user: models.User = Depends(get_current_user),
     claims: dict = Depends(get_token_claims),
 ):
-    # Las de TODAS las cuentas de esta sesión (multi-cuenta): la huella de este
-    # celular pudo activarse desde la otra cuenta de la misma persona.
+    # Las que abren CUALQUIER cuenta de esta sesión (multi-cuenta): la huella de
+    # este celular pudo activarse desde la otra cuenta de la misma persona.
     rows = (await db.execute(
         select(models.PasskeyCredential)
-        .where(models.PasskeyCredential.user_id.in_(_session_uids(claims, user)))
+        .where(_opens_any(await _session_accounts(db, claims, user)))
         .order_by(models.PasskeyCredential.created_at)
     )).scalars().all()
     return {"passkeys": [{
@@ -356,8 +415,8 @@ async def list_passkeys(
 
 @player_router.delete("/{passkey_id}")
 async def delete_passkey(
-    passkey_id: int,
     request: Request,
+    passkey_id: int = Path(..., ge=1, le=MAX_DB_INT),
     db: AsyncSession = Depends(get_db),
     user: models.User = Depends(get_current_user),
     claims: dict = Depends(get_token_claims),
@@ -365,9 +424,9 @@ async def delete_passkey(
     pk = (await db.execute(
         select(models.PasskeyCredential).where(
             models.PasskeyCredential.id == passkey_id,
-            # solo las propias (cuentas que la clave de esta sesión abrió)
-            models.PasskeyCredential.user_id.in_(_session_uids(claims, user)),
-        )
+            # solo las que abren cuentas de esta sesión
+            _opens_any(await _session_accounts(db, claims, user)),
+        ).with_for_update()
     )).scalars().first()
     if not pk:
         raise _err(404, "not_found", "Esa huella ya no está activa.")
@@ -405,7 +464,9 @@ class LoginVerifyIn(BaseModel):
 
 
 @auth_router.post("/verify")
-@limiter.limit("60/hour", key_func=client_ip)
+# Igual que /options: en el WiFi del club todos comparten IP, y acá no hay clave
+# que adivinar (sin la llave del teléfono no hay firma válida).
+@limiter.limit("300/hour", key_func=client_ip)
 async def login_verify(data: LoginVerifyIn, request: Request, db: AsyncSession = Depends(get_db)):
     challenge = _challenge_from_client_data(data.credential)
     if not _login_challenge_ok(challenge):
@@ -430,7 +491,8 @@ async def login_verify(data: LoginVerifyIn, request: Request, db: AsyncSession =
             credential_current_sign_count=int(pk.sign_count or 0),
             require_user_verification=True,
         )
-    except (WebAuthnException, ValueError, KeyError, TypeError):
+    except Exception:  # amplio a propósito, igual que al activar
+        logger.info("passkey_login_verify_failed", exc_info=True)
         if owner:
             await log_standalone(db, club_id=owner.club_id, actor_email=owner.email,
                                  action=AuditAction.LOGIN_FAILED, request=request,
@@ -449,7 +511,18 @@ async def login_verify(data: LoginVerifyIn, request: Request, db: AsyncSession =
         await db.rollback()
         raise _err(400, "challenge_expired", "Se venció el intento. Vuelve a intentarlo.")
 
+    # Se bloquea la fila: pudieron quitar la huella mientras se verificaba.
+    pk = (await db.execute(
+        select(models.PasskeyCredential).where(models.PasskeyCredential.id == pk.id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalars().first()
+    if not pk:
+        raise _err(401, "passkey_unknown", "Esta huella ya no está activa. Entra con tu clave.")
+
     users = await valid_accounts(db, pk.opens)
+    if not users and await _only_deactivated(db, pk.opens):
+        # El club la desactivó y puede reactivarla: la huella se conserva.
+        raise _err(401, "account_inactive", "Tu cuenta está desactivada. Habla con tu club.")
     if not users:
         # Todas las cuentas que abría cambiaron de clave o ya no están: la
         # passkey no sirve más.
@@ -462,21 +535,20 @@ async def login_verify(data: LoginVerifyIn, request: Request, db: AsyncSession =
         raise _err(401, "passkey_revoked",
                    "Cambiaste tu clave: entra con la clave nueva y vuelve a activar la huella.")
 
-    # En la auditoría no va cuántas cuentas abre: el staff del club la lee, y más
-    # de una significa que el jugador también juega en otro club.
+    # En la auditoría no va cuántas cuentas abre ni el id de la huella: el staff
+    # del club la lee, y delatarían que el jugador también juega en otro club.
     pk.sign_count = verified.new_sign_count
     pk.last_used_at = now
-    uids = [u.id for u in users]
     first = users[0]
     await log_standalone(db, club_id=first.club_id, actor_email=first.email,
                          action=AuditAction.LOGIN_SUCCESS, request=request,
-                         meta={"user_id": first.id, "method": "passkey", "passkey_id": pk.id})
+                         meta={"user_id": first.id, "method": "passkey"})
     if len(users) > 1:
         await db.commit()
         return {
             "multi_account": True,
             "accounts": await accounts.account_views(db, users),
-            "select_token": accounts.create_select_token(first.phone, uids),
+            "select_token": accounts.create_select_token(first.phone, users),
         }
     # _issue_for_account confirma (commit) el sign_count y el log de arriba.
-    return await _issue_for_account(db, first.id, uids)
+    return await _issue_for_account(db, first.id, accounts.marks_for(users))

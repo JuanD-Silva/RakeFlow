@@ -37,6 +37,8 @@ import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from jose import jwt
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PORT = 8022
@@ -64,7 +66,7 @@ for k, v in load_env(".env").items():
     os.environ.setdefault(k, v)
 assert "localhost:5433" in os.environ.get("DATABASE_URL", ""), "DATABASE_URL debe ser la DB LOCAL"
 sys.path.insert(0, str(ROOT))
-from app import auth_utils  # noqa: E402
+from app import accounts, auth_utils  # noqa: E402
 
 
 def psql(sql):
@@ -104,15 +106,15 @@ class SoftAuthenticator:
         n = self.key.public_key().public_numbers()
         return cbor2.dumps({1: 2, 3: -7, -1: 1, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")})
 
-    def create(self, options, origin=ORIGIN):
+    def create(self, options, origin=ORIGIN, transports=("internal",), cose=None):
         cdj = json.dumps({"type": "webauthn.create", "challenge": options["challenge"],
                           "origin": origin, "crossOrigin": False}).encode()
         auth_data = (hashlib.sha256(options["rp"]["id"].encode()).digest()
                      + bytes([0x45]) + struct.pack(">I", self.count)
-                     + bytes(16) + struct.pack(">H", len(self.cred_id)) + self.cred_id + self._cose())
+                     + bytes(16) + struct.pack(">H", len(self.cred_id)) + self.cred_id + (cose or self._cose()))
         att = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})
         return {"id": b64(self.cred_id), "rawId": b64(self.cred_id), "type": "public-key",
-                "response": {"clientDataJSON": b64(cdj), "attestationObject": b64(att), "transports": ["internal"]},
+                "response": {"clientDataJSON": b64(cdj), "attestationObject": b64(att), "transports": transports},
                 "clientExtensionResults": {}, "authenticatorAttachment": "platform"}
 
     def get(self, options, user_handle=b"", flags=0x05, signer=None):
@@ -128,8 +130,11 @@ class SoftAuthenticator:
 
 
 def jwt_for(uid, club, role, uids=None):
+    """Sesión abierta con la clave que esas cuentas tienen AHORA."""
+    uids = uids or [uid]
+    opened = [SimpleNamespace(id=u, hashed_password=psql(f"SELECT hashed_password FROM users WHERE id={u}")) for u in uids]
     return auth_utils.create_access_token({"sub": PHONE, "club_id": club, "user_id": uid,
-                                           "role": role, "uids": uids or [uid]})
+                                           "role": role, "uids": uids, "marks": accounts.marks_for(opened)})
 
 
 def new_hash(password):
@@ -306,6 +311,7 @@ def main():
 
             print("\n[6b] Clave cambiada en una sola cuenta + reset de acceso")
             psql(f"UPDATE users SET hashed_password='{new_hash('SoloA12345')}' WHERE id={p_a};")
+            h_pa = {"Authorization": f"Bearer {jwt_for(p_a, ca, 'player')}"}
             r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": "SoloA12345"})
             check(r.status_code == 200 and r.json()["options"].get("excludeCredentials", []) == [],
                   "la huella vieja no impide volver a activarla con la clave nueva")
@@ -313,6 +319,8 @@ def main():
                        json={"challenge_id": r.json()["challenge_id"],
                              "credential": SoftAuthenticator().create(r.json()["options"])})
             check(r.status_code == 201, "y queda activa")
+            c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": "SoloA12345"})
+            check(psql(f"SELECT count(*) FROM passkey_challenges WHERE user_id={p_a}") == "1", "queda un desafío pendiente")
             psql(f"INSERT INTO players (club_id, name, phone, user_id) VALUES ({ca}, '{TAG}Ficha', '{PHONE}', {p_a});")
             ficha = psql(f"SELECT id FROM players WHERE user_id={p_a}")
             owner = c.post(f"{BASE}/auth/login", json={"username": "pk-a@rakeflow.local", "password": "OwnerPass123"}).json()
@@ -321,7 +329,117 @@ def main():
             check(r.status_code == 201, f"el club resetea el acceso del jugador (got {r.status_code}: {r.text[:100]})")
             check(psql(f"SELECT count(*) FROM passkey_credentials WHERE user_id={p_a}") == "0",
                   "el reset borra las huellas del dueño anterior")
+            check(psql(f"SELECT count(*) FROM passkey_challenges WHERE user_id={p_a}") == "0", "…y sus desafíos pendientes")
             psql(f"UPDATE users SET hashed_password='{new_hash('NuevaA1234')}' WHERE id={p_a};")
+            h_pa = {"Authorization": f"Bearer {jwt_for(p_a, ca, 'player')}"}
+
+            print("\n[6c] Qué huellas ve y quita cada sesión")
+
+            def options(h, pw="NuevaA1234"):
+                r = c.post(f"{BASE}/player/passkeys/register/options", headers=h, json={"password": pw})
+                check(r.status_code == 200, "desafío para activar") if r.status_code != 200 else None
+                return r.json()
+
+            def verify(h, opt, auth, **kw):
+                return c.post(f"{BASE}/player/passkeys/register/verify", headers=h,
+                              json={"challenge_id": opt["challenge_id"], "credential": auth.create(opt["options"], **kw)})
+
+            def enroll(h):
+                auth = SoftAuthenticator()
+                auth.id = verify(h, options(h), auth).json()["id"]
+                return auth
+
+            def ids_de(h):
+                return [p["id"] for p in c.get(f"{BASE}/player/passkeys", headers=h).json()["passkeys"]]
+
+            psql(f"UPDATE users SET hashed_password='{new_hash('NuevaA1234')}' WHERE id={p_b};")
+            psql("DELETE FROM passkey_credentials;")
+            h_ab = {"Authorization": f"Bearer {jwt_for(p_a, ca, 'player', [p_a, p_b])}"}
+            h_solo_b = {"Authorization": f"Bearer {jwt_for(p_b, cb, 'player')}"}
+            ph = enroll(h_ab)
+            psql(f"UPDATE users SET is_active=false WHERE id={p_a};")
+            check(ids_de(h_solo_b) == [ph.id], "A desactivada: desde B se ve la huella de A que abre B")
+            _, _, r = login(ph)
+            check(r.status_code == 200 and "access_token" in r.json(), "…que sigue abriendo B")
+            check(c.delete(f"{BASE}/player/passkeys/{ph.id}", headers=h_solo_b).status_code == 200, "…y desde B se puede quitar")
+            _, _, r = login(ph)
+            check(r.status_code == 401 and r.json()["detail"]["code"] == "passkey_unknown", "…y deja de abrir B")
+            psql(f"UPDATE users SET is_active=true WHERE id={p_a};")
+
+            h_vieja = {"Authorization": f"Bearer {jwt_for(p_b, cb, 'player', [p_a, p_b])}"}
+            psql(f"UPDATE users SET hashed_password='{new_hash('DuenoNuevo1')}' WHERE id={p_a};")
+            h_nuevo = {"Authorization": f"Bearer {jwt_for(p_a, ca, 'player')}"}
+            opt = options(h_nuevo, "DuenoNuevo1")
+            nueva = verify(h_nuevo, opt, SoftAuthenticator()).json()["id"]
+            check(ids_de(h_vieja) == [], "una sesión anterior al cambio de dueño no ve la huella del dueño nuevo")
+            check(c.delete(f"{BASE}/player/passkeys/{nueva}", headers=h_vieja).status_code == 404, "…ni la puede quitar")
+            check(ids_de(h_nuevo) == [nueva], "el dueño nuevo sí la ve")
+
+            print("\n[6d] Datos malformados, simultáneos y topes: nunca un 500")
+            psql(f"DELETE FROM passkey_credentials; UPDATE users SET hashed_password='{new_hash('NuevaA1234')}' WHERE id={p_a};")
+            h_pa = {"Authorization": f"Bearer {jwt_for(p_a, ca, 'player')}"}
+            for t in ("internal", 5, {"a": 1}, ["internal\x00"], [None, "x" * 5000]):
+                r = verify(h_pa, options(h_pa), SoftAuthenticator(), transports=t)
+                check(r.status_code == 201, f"transports {str(t)[:20]!r} → se ignora lo que no sirve (got {r.status_code})")
+            largo = SoftAuthenticator()
+            largo.cred_id = os.urandom(3000)
+            check(verify(h_pa, options(h_pa), largo).status_code == 400, "id de 3.000 bytes → 400")
+            r = verify(h_pa, options(h_pa), SoftAuthenticator(), cose=cbor2.dumps([]))
+            check(r.status_code == 400, f"llave con formato raro → 400 (got {r.status_code})")
+            r = c.post(f"{BASE}/player/passkeys/register/verify", headers=h_pa, json={"challenge_id": 2**31, "credential": {}})
+            check(r.status_code == 422, f"challenge_id enorme → 422 (got {r.status_code})")
+            r = c.delete(f"{BASE}/player/passkeys/{2**31}", headers=h_pa)
+            check(r.status_code == 422, f"id enorme al quitar → 422 (got {r.status_code})")
+            js = {**h_pa, "content-type": "application/json"}
+            r = c.post(f"{BASE}/player/passkeys/register/options", headers=js, content=b'{"password":"\\ud800"}')
+            check(r.status_code in (400, 422), f"clave con texto inválido → 4xx (got {r.status_code})")
+            r = c.post(f"{BASE}/auth/passkey/verify", headers=js, content=b'{"credential":{"rawId":"\\ud800","response":{}}}')
+            check(r.status_code in (400, 422), f"rawId con texto inválido → 4xx (got {r.status_code})")
+            login_o = c.post(f"{BASE}/auth/passkey/options").json()
+            cred = SoftAuthenticator().get(login_o["options"])
+            cred["rawId"] = "\ud800"
+            r = c.post(f"{BASE}/auth/passkey/verify", headers=js, content=json.dumps({"credential": cred}).encode())
+            check(r.status_code in (400, 422), f"rawId inválido con desafío bueno → 4xx (got {r.status_code})")
+
+            psql("DELETE FROM passkey_credentials;")
+            retos = [options(h_pa) for _ in range(12)]
+            with ThreadPoolExecutor(12) as ex:
+                st = list(ex.map(lambda o: verify(h_pa, o, SoftAuthenticator()).status_code, retos))
+            check(sorted(st) == [201] * 10 + [400] * 2, f"12 activaciones a la vez: el tope de 10 vale ({sorted(st)})")
+            psql("DELETE FROM passkey_credentials;")
+            misma, retos = SoftAuthenticator(), [options(h_pa) for _ in range(6)]
+            with ThreadPoolExecutor(6) as ex:
+                st = list(ex.map(lambda o: verify(h_pa, o, misma).status_code, retos))
+            check(set(st) == {201} and psql("SELECT count(*) FROM passkey_credentials") == "1",
+                  f"la misma huella 6 veces a la vez queda una sola ({st})")
+            vistos = set()
+            for _ in range(8):
+                psql("DELETE FROM passkey_credentials;")
+                ph = enroll(h_pa)
+                cred = ph.get(c.post(f"{BASE}/auth/passkey/options").json()["options"])
+                with ThreadPoolExecutor(3) as ex:
+                    f1 = ex.submit(c.post, f"{BASE}/auth/passkey/verify", json={"credential": cred})
+                    f2 = ex.submit(c.delete, f"{BASE}/player/passkeys/{ph.id}", headers=h_pa)
+                    f3 = ex.submit(c.delete, f"{BASE}/player/passkeys/{ph.id}", headers=h_pa)
+                    vistos |= {f1.result().status_code, f2.result().status_code, f3.result().status_code}
+            check(vistos <= {200, 401, 404}, f"quitarla mientras se usa: sin errores ({sorted(vistos)})")
+
+            h_pa["X-Real-IP"] = "10.0.0.2"  # cupo por IP aparte: acá se cuentan claves, no pedidos
+            print("\n[6e] Cuenta desactivada y contador de claves malas")
+            ph = enroll(h_pa)
+            psql(f"UPDATE users SET is_active=false WHERE id IN ({p_a},{p_b});")
+            _, _, r = login(ph)
+            check(r.status_code == 401 and r.json()["detail"]["code"] == "account_inactive",
+                  f"desactivada: lo dice, no habla de la clave ({r.text[:120]})")
+            psql(f"UPDATE users SET is_active=true WHERE id IN ({p_a},{p_b});")
+            _, _, r = login(ph)
+            check(r.status_code == 200, "al reactivarla la huella vuelve a servir")
+            for pw in ["mala"] * 9 + ["NuevaA1234"] + ["mala"] * 9:
+                r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": pw})
+            r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": "NuevaA1234"})
+            check(r.status_code == 200, "acertar la clave reinicia el contador de fallos")
+            check(psql("SELECT count(*) FROM audit_logs WHERE action='LOGIN_SUCCESS' AND meta::text LIKE '%passkey_id%'") == "0",
+                  "el ingreso no anota qué huella se usó")
 
             print("\n[7] Freno de claves malas (compartido con el login)")
             for _ in range(10):
