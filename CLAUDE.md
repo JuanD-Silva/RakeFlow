@@ -99,5 +99,6 @@ La sesión principal coordina. Antes de abrir o actualizar un PR, mira el diff y
 - Los revisores solo informan: los cambios los hace la sesión principal.
 - Flujo: rama, PR, revisores, check `pruebas` en verde, QA independiente, merge y, cuando termine el deploy, skill `smoke-prod`.
 - Quién fusiona depende de la clasificación del cambio en las instrucciones del proyecto. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO (como dinero, acceso o migraciones): decide Juan David. Ante la duda, es ROJO. Quien escribió el PR no lo fusiona por su cuenta.
+- Nadie fusiona si `pruebas` no está en verde. Es una regla de trabajo: GitHub no lo impide, así que compruébalo en el último commit del PR antes de fusionar.
 - `pruebas` migra una base vacía: una migración que solo falla con datos existentes pasa en verde. Revísala a mano.
 - Los hooks corren solos: `protect-paths.py` bloquea editar `.env`, lockfiles y migraciones existentes; `validate-file.py` revisa cada `.py`, `.js` o `.jsx` editado. Si un hook bloquea algo, no lo esquives por Bash.
