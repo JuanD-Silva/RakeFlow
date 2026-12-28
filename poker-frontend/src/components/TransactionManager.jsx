@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import api from '../api/axios';
 import { useEscape } from '../hooks/useEscape';
 import { fmtTime } from '../utils/formatters';
+import { cleanEditedAmount } from '../utils/amountInput';
 import { 
   PencilSquareIcon, 
   TrashIcon, 
@@ -160,7 +161,7 @@ export default function TransactionManager({ player, onClose, onUpdate }) {
                         autoFocus
                         className="w-full bg-gray-900 border border-blue-500 text-white text-right px-2 py-1 rounded font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
                         value={editAmount}
-                        onChange={(e) => setEditAmount(e.target.value.replace(/\D/g, ""))}
+                        onChange={(e) => setEditAmount(cleanEditedAmount(e.target.value, editAmount))}
                         onKeyDown={(e) => e.key === 'Enter' && handleSave(tx.id)}
                       />
                     ) : (
