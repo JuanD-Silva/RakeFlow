@@ -64,7 +64,8 @@ class Club:
     async def crear(cls, con, nombre):
         self = cls()
         self.con = con
-        email = f"editar-{nombre.lower()}-{os.urandom(4).hex()}@rakeflow.local"
+        nombre = f"{nombre} {os.urandom(4).hex()}"
+        email = f"editar-{nombre.lower().replace(' ', '-')}@rakeflow.local"
         async with httpx.AsyncClient(base_url=BASE, timeout=30) as c:
             r = await c.post("/auth/register", json={
                 "name": f"Club {nombre}", "email": email, "password": "TestPass1234", "accept_terms": True})
@@ -214,6 +215,15 @@ async def pruebas(con):
     r = await a.editar(pago, 100_000)
     check(r.status_code == 200 and await a.saldo() == 200_000, "bajarlo devuelve la diferencia")
 
+    titulo("Con centavos: saldo $929.843, pago de $354.087,10")
+    await a.poner_saldo(1_000_000)
+    await a.editar(pago, 354_087.10)
+    await a.poner_saldo(929_843)
+    await rechaza(a, pago, 1_283_931, tope("1,283,930"), "jackpot")
+    r = await a.editar(pago, 1_283_930.10)
+    check(r.status_code == 200, f"sube hasta el máximo exacto: {r.status_code}")
+    await a.editar(pago, 100_000)
+
     titulo("Con el saldo en negativo (-$50.000)")
     await a.poner_saldo(-50_000)
     await rechaza(a, pago, 100_001, SIN_SALDO, "jackpot")
@@ -279,7 +289,8 @@ async def pruebas(con):
 
     titulo("Roles, otro club y mesa cerrada")
     r = await b.editar(pago, 1000)
-    check(r.status_code == 404, f"movimiento de otro club: {r.status_code}")
+    inexistente = await b.editar(2_000_000_000, 1000)
+    check(r.status_code == 404 and r.text == inexistente.text, f"movimiento de otro club: igual que uno que no existe ({r.status_code})")
     for rol, codigo in (("MANAGER", 200), ("CASHIER", 403), ("OWNER", 200)):
         await con.execute("UPDATE users SET role=$2::text::userrole WHERE id=$1", a.uid, rol)
         r = await a.editar(pago, 40_000)

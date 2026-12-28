@@ -206,7 +206,7 @@ async def update_transaction(
     # 2. Diagnóstico de errores
     if not tx:
         
-        raise HTTPException(status_code=404, detail="Transacción no encontrada (ID inválido)")
+        raise HTTPException(status_code=404, detail="Transacción no encontrada")
 
     # 3. Verificaciones de Seguridad Manuales
     if not tx.session:
@@ -217,11 +217,11 @@ async def update_transaction(
 
     if tx.session.club_id != current_club.id:
         
-        raise HTTPException(status_code=404, detail="Transacción no encontrada en este club")
+        raise HTTPException(status_code=404, detail="Transacción no encontrada")
 
     es_jackpot = tx.type == models.TransactionType.JACKPOT_PAYOUT
     if es_jackpot:
-        # Mismo turno que los pagos nuevos. Se relee porque durante la espera otro
+        # El turno del jackpot es uno por club. Se relee porque durante la espera otro
         # pudo editar el pago, borrarlo o cerrar la mesa.
         await _tomar_turno_jackpot(db, current_club)
         tx = (await db.execute(stmt.execution_options(populate_existing=True))).scalars().first()
@@ -239,8 +239,8 @@ async def update_transaction(
     # Bajarlo siempre se permite, aunque el saldo esté en negativo.
     if es_jackpot and data.amount > tx.amount:
         saldo = await services.club_jackpot(db, current_club)
-        if data.amount - tx.amount > saldo:
-            detalle = (f"Este pago puede subir máximo hasta ${tx.amount + saldo:,.0f}." if saldo > 0
+        if round(data.amount - tx.amount, 2) > saldo:  # round: el ruido de float con centavos
+            detalle = (f"Este pago puede subir máximo hasta ${math.floor(tx.amount + saldo):,}." if saldo > 0
                        else "Puedes dejar este pago igual o bajarlo, pero no subirlo.")
             raise HTTPException(status_code=400, detail=f"Fondos insuficientes en el Jackpot. {detalle}")
     old_amount = tx.amount
