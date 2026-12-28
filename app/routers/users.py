@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from pydantic import BaseModel
 
-from .. import models, schemas, auth_utils
+from .. import accounts, models, schemas, auth_utils
 from ..dependencies import get_db, get_current_user, require_role
 from ..rate_limit import limiter
 from ..audit import log_action, AuditAction
@@ -281,14 +281,7 @@ async def accept_invitation(
     await db.commit()
 
     # Auto-login: emitir token
-    access_token = auth_utils.create_access_token(
-        data={
-            "sub": user.email,
-            "club_id": user.club_id,
-            "user_id": user.id,
-            "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-        }
-    )
+    access_token = accounts.token_for(user, club)
     return {
         "access_token": access_token,
         "token_type": "bearer",
