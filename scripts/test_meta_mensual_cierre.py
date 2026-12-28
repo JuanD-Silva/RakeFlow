@@ -103,10 +103,7 @@ def casos(c, club):
     print("\n\033[1mClub recién registrado (reglas que crea el registro)\033[0m")
     esperado = {"Caja (Gastos Fijos)": 400_000, "Utilidad Socios": 600_000}
     cerrar(c, 1_000_000, esperado, 400_000, "cierre")
-    # El semanal lee la regla 1.00 del registro como 1 %: es el error del PR #171, aquí solo se mira la meta.
-    r = c.get("/stats/weekly-distribution", params={"start_date": "2020-01-01", "end_date": "2099-12-31"})
-    meta = [x["total"] for x in r.json()["distribution"] if x["type"] == "META"]
-    check(meta == [400_000], f"el semanal descuenta la misma meta: {meta}")
+    semanal(c, esperado)
 
     # Meta Mensual y Monto Fijo comparten la lógica: el asistente inicial guarda su meta como FIXED.
     for tipo in ("QUOTA", "FIXED"):
