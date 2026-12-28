@@ -9,7 +9,7 @@ from sqlalchemy.future import select
 from jose import JWTError, jwt
 
 from .database import AsyncSessionLocal
-from . import models, auth_utils
+from . import accounts, models, auth_utils
 
 # URL donde el frontend pedirá login
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -40,7 +40,7 @@ def _decode_token(token: str) -> dict:
 
 
 async def get_token_claims(token: str = Depends(oauth2_scheme)) -> dict:
-    """Claims del access_token (los endpoints multi-cuenta necesitan `uids`)."""
+    """Claims del access_token (los endpoints multi-cuenta necesitan `marks`)."""
     return _decode_token(token)
 
 
@@ -82,6 +82,9 @@ async def get_current_user(
         raise credentials_exception
     if user.hashed_password is None:
         # Invitacion no aceptada todavia
+        raise credentials_exception
+    if not await accounts.session_is_current(db, user, payload):
+        # La clave cambió después de abrir esta sesión
         raise credentials_exception
 
     return user

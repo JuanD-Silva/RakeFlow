@@ -1064,8 +1064,7 @@ async def activate_dealer(
     )
     await db.commit()
 
-    uids = [user.id] + [u.id for u in hermanas]
-    access_token = accounts.token_for(user, club, uids)
+    access_token = accounts.token_for(user, club, [user] + hermanas)
     return {
         "access_token": access_token,
         "token_type": "bearer",
