@@ -151,6 +151,7 @@ def register_club(c, email):
 
 def cleanup_users():
     psql(f"DELETE FROM passkey_challenges WHERE user_id IN (SELECT id FROM users WHERE name LIKE '{TAG}%');")
+    psql(f"DELETE FROM players WHERE name LIKE '{TAG}%';")
     psql(f"DELETE FROM users WHERE name LIKE '{TAG}%';")
 
 
@@ -295,6 +296,32 @@ def main():
             check(len(lst) == 2, f"desde la cuenta B de la misma sesión se ven las huellas de A ({len(lst)})")
             check(c.delete(f"{BASE}/player/passkeys/{lst[0]['id']}", headers=h_pb).status_code == 200,
                   "…y se pueden quitar (multi-cuenta)")
+
+            log = psql(f"SELECT a.club_id, u.id FROM audit_logs a JOIN users u ON u.id={p_a} "
+                       f"WHERE a.action='PASSKEY_REMOVED' AND a.entity_id={lst[0]['id']}")
+            check(log == f"{ca}\t{p_a}", f"quitarla desde B se audita en el club de la huella (A), no en B: {log!r}")
+            check(psql(f"SELECT count(*) FROM audit_logs WHERE club_id IN ({ca},{cb}) AND (action LIKE 'PASSKEY%' OR meta::text LIKE '%passkey%') "
+                       "AND meta::text LIKE '%accounts%'") == "0",
+                  "la auditoría no revela que el jugador tiene cuentas en otros clubes")
+
+            print("\n[6b] Clave cambiada en una sola cuenta + reset de acceso")
+            psql(f"UPDATE users SET hashed_password='{new_hash('SoloA12345')}' WHERE id={p_a};")
+            r = c.post(f"{BASE}/player/passkeys/register/options", headers=h_pa, json={"password": "SoloA12345"})
+            check(r.status_code == 200 and r.json()["options"].get("excludeCredentials", []) == [],
+                  "la huella vieja no impide volver a activarla con la clave nueva")
+            r = c.post(f"{BASE}/player/passkeys/register/verify", headers=h_pa,
+                       json={"challenge_id": r.json()["challenge_id"],
+                             "credential": SoftAuthenticator().create(r.json()["options"])})
+            check(r.status_code == 201, "y queda activa")
+            psql(f"INSERT INTO players (club_id, name, phone, user_id) VALUES ({ca}, '{TAG}Ficha', '{PHONE}', {p_a});")
+            ficha = psql(f"SELECT id FROM players WHERE user_id={p_a}")
+            owner = c.post(f"{BASE}/auth/login", json={"username": "pk-a@rakeflow.local", "password": "OwnerPass123"}).json()
+            r = c.post(f"{BASE}/players/{ficha}/reset-access", json={},
+                       headers={"Authorization": f"Bearer {owner['access_token']}"})
+            check(r.status_code == 201, f"el club resetea el acceso del jugador (got {r.status_code}: {r.text[:100]})")
+            check(psql(f"SELECT count(*) FROM passkey_credentials WHERE user_id={p_a}") == "0",
+                  "el reset borra las huellas del dueño anterior")
+            psql(f"UPDATE users SET hashed_password='{new_hash('NuevaA1234')}' WHERE id={p_a};")
 
             print("\n[7] Freno de claves malas (compartido con el login)")
             for _ in range(10):

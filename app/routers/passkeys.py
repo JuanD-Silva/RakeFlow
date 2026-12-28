@@ -248,7 +248,7 @@ async def register_options(
         raise _err(400, "bad_password", "Esa no es tu clave. Revísala e intenta de nuevo.")
 
     existing = (await db.execute(
-        select(models.PasskeyCredential.credential_id)
+        select(models.PasskeyCredential)
         .where(models.PasskeyCredential.user_id == user.id)
     )).scalars().all()
     if len(existing) >= MAX_PASSKEYS_PER_USER:
@@ -268,7 +268,12 @@ async def register_options(
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
         # Si este teléfono ya tiene una passkey de esta cuenta, no se duplica.
-        exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(c)) for c in existing],
+        # Solo las que TODAVÍA la abren: con una vieja (cambió la clave) el
+        # teléfono diría "ya está activa" y la huella nunca volvería a servir.
+        exclude_credentials=[
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(c.credential_id)) for c in existing
+            if any(o.get("uid") == user.id and o.get("fp") == password_fp(user.hashed_password)
+                   for o in c.opens or [])],
     )
     opens = [{"uid": u.id, "fp": password_fp(u.hashed_password)} for u in opened]
     challenge_id = await _new_challenge(db, purpose="register", challenge=opts.challenge,
@@ -324,7 +329,7 @@ async def register_verify(
     if club:
         await log_action(db, club=club, user=user, action=AuditAction.PASSKEY_ADDED, request=request,
                          entity_type="passkey", entity_id=pk.id,
-                         meta={"device": label, "accounts": len(pk.opens or [])})
+                         meta={"device": label})
     await db.commit()
     return {"id": pk.id, "credential_id": cred_id, "device_label": label}
 
@@ -367,10 +372,12 @@ async def delete_passkey(
     if not pk:
         raise _err(404, "not_found", "Esa huella ya no está activa.")
     label = pk.device_label
+    # Se audita en el club de la passkey, que puede no ser el de esta cuenta.
+    owner = await db.get(models.User, pk.user_id)
+    club = await db.get(models.Club, owner.club_id)
     await db.delete(pk)
-    club = await db.get(models.Club, user.club_id)
     if club:
-        await log_action(db, club=club, user=user, action=AuditAction.PASSKEY_REMOVED, request=request,
+        await log_action(db, club=club, user=owner, action=AuditAction.PASSKEY_REMOVED, request=request,
                          entity_type="passkey", entity_id=passkey_id, meta={"device": label})
     await db.commit()
     return {"ok": True}
@@ -455,14 +462,15 @@ async def login_verify(data: LoginVerifyIn, request: Request, db: AsyncSession =
         raise _err(401, "passkey_revoked",
                    "Cambiaste tu clave: entra con la clave nueva y vuelve a activar la huella.")
 
+    # En la auditoría no va cuántas cuentas abre: el staff del club la lee, y más
+    # de una significa que el jugador también juega en otro club.
     pk.sign_count = verified.new_sign_count
     pk.last_used_at = now
     uids = [u.id for u in users]
     first = users[0]
     await log_standalone(db, club_id=first.club_id, actor_email=first.email,
                          action=AuditAction.LOGIN_SUCCESS, request=request,
-                         meta={"user_id": first.id, "method": "passkey", "passkey_id": pk.id,
-                               "accounts": len(users)})
+                         meta={"user_id": first.id, "method": "passkey", "passkey_id": pk.id})
     if len(users) > 1:
         await db.commit()
         return {
