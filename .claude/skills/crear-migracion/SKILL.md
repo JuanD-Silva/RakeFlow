@@ -7,22 +7,23 @@ disable-model-invocation: true
 # Crear migración Alembic (RakeFlow)
 
 ⚠️ **Dev y prod son DBs distintas, pero prod migra sola.**
-- **Local:** Postgres en Docker (`docker compose up -d`, puerto 5433). `./venv/bin/alembic upgrade head` solo toca esa DB. Para probar con datos reales: `scripts/refresh-local-db.sh` (copia prod → local, solo lee de prod).
+- **Local:** Postgres en Docker (`docker compose up -d`, puerto 5433). `./venv/bin/alembic upgrade head` solo toca esa DB. Prueba con filas inventadas, nunca con datos reales de clubes o jugadores.
 - **Prod:** el `Procfile` corre `alembic upgrade head && uvicorn ...` en cada deploy de Railway (auto-deploy desde `main`). Mergear el PR = aplicar la migración sobre clubes reales en vivo. Si la migración falla, el `&&` corta y el backend no arranca.
 
 Por eso:
-- **Aditivo (ADD COLUMN/TABLE/INDEX) = seguro.** Procede.
-- **Destructivo (DROP/RENAME/ALTER TYPE) = coordinar primero.** Detente y confírmalo con el usuario antes de mergear.
+- **Toda migración es ROJA:** la fusión la decide Juan David, aunque sea aditiva.
+- **Aditivo (ADD COLUMN/TABLE/INDEX) = riesgo bajo.** Puedes preparar el PR.
+- **Destructivo (DROP/RENAME/ALTER TYPE) = confirmar antes de escribirla.** Detente y pregúntale a Juan David.
 
 ## Pasos
 
-1. **Genera el archivo** (NO uses `--autogenerate`, produce SQL no idempotente):
+1. **Busca el head actual**:
    ```bash
-   ./venv/bin/alembic revision -m "descripcion corta"
+   ./venv/bin/alembic heads
    ```
-   Esto crea `alembic/versions/<hash>_descripcion_corta.py` con el `down_revision` ya encadenado al head actual.
+   No generes el archivo con `alembic revision`: el hook `protect-paths.py` bloquea editar migraciones que ya existen, y la plantilla quedaría vacía sin poder completarla. Tampoco uses `--autogenerate` (SQL no idempotente).
 
-2. **Escribe `upgrade()` y `downgrade()` con SQL manual idempotente** usando `op.execute(...)`. El patrón de todas las migraciones del repo (ver [i9d0e1f2g3h4_subscription_price.py](alembic/versions/i9d0e1f2g3h4_subscription_price.py)):
+2. **Crea `alembic/versions/<revision>_descripcion_corta.py` completo, de una sola vez**, con un `revision` nuevo de 12 caracteres, `down_revision` igual al head del paso 1, y `upgrade()` y `downgrade()` con SQL manual idempotente usando `op.execute(...)`. El patrón de todas las migraciones del repo (ver [i9d0e1f2g3h4_subscription_price.py](alembic/versions/i9d0e1f2g3h4_subscription_price.py)):
 
    ```python
    def upgrade() -> None:
@@ -56,4 +57,5 @@ Por eso:
 - [ ] SQL idempotente (`IF [NOT] EXISTS`).
 - [ ] Columnas nuevas no rompen filas existentes en producción.
 - [ ] `models.py` coincide con la migración.
-- [ ] Si es destructivo, lo confirmaste con el usuario antes de mergear.
+- [ ] La probaste sobre tablas con filas inventadas: el check `pruebas` migra una base vacía.
+- [ ] Juan David aprobó la fusión y, si es destructiva, también el cambio.
