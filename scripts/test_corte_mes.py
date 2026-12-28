@@ -425,6 +425,18 @@ async def no_pagar_dos_veces(c):
                            VALUES ($1, $2, $3, 25000, $4)""", c.id, did, vieja, utc("2027-02-01 21:00"))
     igual((await c.de_dealer(did, *enero))[2], 30_000, "un adelanto en una mesa abierta no lo esconde")
 
+    d = await c.rango("/stats/dealer-payments", *enero)
+    igual([x["covered_elsewhere"] for x in d["dealers"] if x["dealer_id"] == did], [80_000],
+          "y se informa lo cubierto por un pago de otro periodo")
+    # Con otra mesa abierta donde ya terminó un turno de 50.000 (hoy: 80.000 cubiertos y 30.000 por pagar).
+    otra = await c.abrir("2027-01-26 20:00")
+    await c.turno(did, "2027-01-26 21:00", 50_000, sid=otra)
+    for pago, debe, que in ((20_000, 60_000, "pago parcial"), (30_000, 30_000, "pago completo"),
+                            (15_000, 30_000, "adelanto de más")):
+        await c.con.execute("""INSERT INTO dealer_payouts (club_id, dealer_id, session_id, amount, paid_at)
+                               VALUES ($1, $2, $3, $4, $5)""", c.id, did, otra, pago, utc("2027-02-01 21:30"))
+        igual((await c.de_dealer(did, *enero))[2], debe, f"turno pagado en una mesa abierta, {que}")
+
     await c.limpiar()
     tid = await c.torneo("2027-01-01 01:00", 300_000)
     await c.turno(did, "2026-12-31 23:00", 60_000, tid=tid)
