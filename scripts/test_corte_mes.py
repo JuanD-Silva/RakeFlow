@@ -390,6 +390,57 @@ async def pagos_guardados(c):
     igual(len(await c.rango("/stats/partner-payouts", "2027-01-01", "2027-01-01")), 0, "y no en enero")
 
 
+async def no_pagar_dos_veces(c):
+    titulo("Un turno que cambia de periodo no se paga dos veces")
+
+    async def liquidar(did, monto, desde, hasta):
+        r = await c.http.post(f"/dealers/{did}/payouts", headers=c.cabecera(), json={
+            "amount": monto, "method": "cash", "period_start": desde, "period_end": hasta})
+        assert r.status_code == 201, r.text
+
+    async def pendiente_total(desde, hasta):
+        return (await c.rango("/stats/dealer-payments", desde, hasta))["summary"]["pending"]
+
+    enero = ("2027-01-01", "2027-01-31")
+    await c.limpiar()
+    did, otro = await c.dealer(), await c.dealer()
+    sid = await c.abrir("2026-12-31 20:00")
+    await c.turno(did, "2026-12-31 23:00", 80_000, sid=sid)
+    await c.turno(otro, "2026-12-31 23:00", 80_000, sid=sid)
+    await c.con.execute("""INSERT INTO transactions (session_id, dealer_id, type, amount, timestamp)
+                           VALUES ($1, $2, 'TIP', 20000, $3)""", sid, did, utc("2026-12-31 22:30"))
+    await liquidar(did, 80_000, "2026-12-01", "2026-12-31")  # con la mesa abierta
+    await c.cerrar("2027-01-01 02:00", 500_000, sid)
+    igual(await c.de_dealer(did, *enero), (80_000, 0, 0, False), "mesa: enero no lo vuelve a pedir")
+    igual((await c.de_dealer(otro, *enero))[2], 80_000, "al que no se le pagó sí se le debe")
+    igual(await pendiente_total(*enero), 80_000, "y el resumen solo suma a ese")
+    d = await c.rango("/stats/dealer-payments", *enero)
+    igual([x["tips"] for x in d["dealers"] if x["dealer_id"] == did], [20_000], "la propina va con su turno")
+
+    sid = await c.mesa("2027-01-20 21:00", 500_000)
+    await c.turno(did, "2027-01-20 20:00", 30_000, sid=sid)
+    igual((await c.de_dealer(did, *enero))[2], 30_000, "un turno nuevo sí queda pendiente, solo por lo suyo")
+    vieja = await c.abrir("2027-01-25 20:00")
+    await c.con.execute("""INSERT INTO dealer_payouts (club_id, dealer_id, session_id, amount, paid_at)
+                           VALUES ($1, $2, $3, 25000, $4)""", c.id, did, vieja, utc("2027-02-01 21:00"))
+    igual((await c.de_dealer(did, *enero))[2], 30_000, "un adelanto en una mesa abierta no lo esconde")
+
+    await c.limpiar()
+    tid = await c.torneo("2027-01-01 01:00", 300_000)
+    await c.turno(did, "2026-12-31 23:00", 60_000, tid=tid)
+    await liquidar(did, 60_000, "2026-12-31", "2026-12-31")
+    igual((await c.de_dealer(did, "2027-01-01", "2027-01-01"))[2], 0, "torneo: el 1 no lo vuelve a pedir")
+
+    # Semanas liquidadas antes de este cambio: el turno del domingo 8 p. m. caía en la siguiente.
+    await c.limpiar()
+    for dia in ("2026-12-10", "2026-12-13", "2026-12-17"):
+        await c.turno(did, f"{dia} 20:00", 80_000, sid=await c.mesa(f"{dia} 20:30", 500_000))
+    await liquidar(did, 80_000, "2026-12-07", "2026-12-13")
+    await liquidar(did, 160_000, "2026-12-14", "2026-12-20")
+    igual((await c.de_dealer(did, "2026-12-07", "2026-12-13"))[:3], (160_000, 80_000, 0),
+          "semana ya liquidada con el corte viejo: nada por pagar")
+
+
 async def cuadre(c):
     titulo("Cuadre con cierres a cualquier hora: días y semanas suman la Mensual")
     await c.limpiar()
@@ -471,6 +522,7 @@ async def correr():
                 await bordes(c)
                 await medianoche(c)
                 await pagos_guardados(c)
+                await no_pagar_dos_veces(c)
                 await cuadre(c)
                 await zonas_y_acceso(c, http, con)
     finally:
