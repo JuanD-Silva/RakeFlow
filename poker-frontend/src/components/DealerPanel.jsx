@@ -75,6 +75,7 @@ export default function DealerPanel({ sessionId, publicToken, refreshTrigger, on
   const handleClose = () => {
     setModalMode(null);
     setReloadKey(k => k + 1);
+    onChanged?.();
   };
 
   if (!sessionId) return null;

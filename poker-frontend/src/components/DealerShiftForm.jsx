@@ -183,6 +183,9 @@ export default function DealerShiftForm({ mode, sessionId, currentShift: latestS
       if (err.response?.status === 409 && detail?.includes("turno abierto en")) {
         // Dealer en otra mesa: ofrecer force
         setForceConfirm(detail);
+      } else if (!err.response) {
+        // Sin respuesta el turno pudo quedar guardado: no decir que falló.
+        setError("No llegó respuesta y no sabemos si se guardó. Cierra esta ventana y revisa la mesa antes de repetir.");
       } else {
         setError(detail || "Error procesando el turno.");
       }

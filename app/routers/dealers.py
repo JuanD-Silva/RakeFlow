@@ -164,6 +164,10 @@ async def _get_open_shift(db: AsyncSession, session_id: int, club_id: int, for_u
     return result.scalars().first()
 
 
+JUST_CHANGED = ("El dealer de esta mesa acaba de cambiar. Este envío no se guardó. "
+                "Cierra esta ventana y revisa la mesa.")
+
+
 def _pesos(amount: Optional[float]) -> str:
     return f"${float(amount or 0):,.0f}".replace(",", ".")
 
@@ -1500,9 +1504,7 @@ async def change_shift(
     if not current_shift:
         raise HTTPException(
             status_code=409,
-            detail=("El dealer de esta mesa acaba de cambiar. Este envío no se guardó. "
-                    "Cierra esta ventana y revisa la mesa." if seen else
-                    "No hay un dealer asignado en esta mesa. Usa asignar dealer."),
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa. Usa asignar dealer.",
         )
 
     dealer = await _validate_dealer_available(db, data.dealer_id, current_club.id, session_id, data.force)
@@ -1550,9 +1552,14 @@ async def end_shift(
     await _get_open_session(db, session_id, current_club.id)
 
     current_shift = await _get_open_shift(db, session_id, current_club.id, for_update=True)
-    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, current_shift)
+    # Si el turno se cerró mientras se esperaba el lock, se relee solo para avisar.
+    seen = current_shift or await _get_open_shift(db, session_id, current_club.id)
+    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, seen)
     if not current_shift:
-        raise HTTPException(status_code=409, detail="No hay un dealer asignado en esta mesa.")
+        raise HTTPException(
+            status_code=409,
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa.",
+        )
 
     current_shift.end_time = datetime.utcnow()
     current_shift.declared_rake = float(data.declared_rake)
@@ -1629,9 +1636,14 @@ async def declare_shift_rake(
     await _get_open_session(db, session_id, current_club.id)
 
     current_shift = await _get_open_shift(db, session_id, current_club.id, for_update=True)
-    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, current_shift)
+    # Si el turno se cerró mientras se esperaba el lock, se relee solo para avisar.
+    seen = current_shift or await _get_open_shift(db, session_id, current_club.id)
+    await _reject_if_not_expected_shift(db, session_id, current_club.id, data.shift_id, seen)
     if not current_shift:
-        raise HTTPException(status_code=409, detail="No hay un dealer asignado en esta mesa.")
+        raise HTTPException(
+            status_code=409,
+            detail=JUST_CHANGED if seen else "No hay un dealer asignado en esta mesa.",
+        )
 
     previous = current_shift.declared_rake
     current_shift.declared_rake = float(data.declared_rake)

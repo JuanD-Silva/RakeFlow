@@ -226,6 +226,27 @@ def casos(c, club, auths, club2, auths2):
         cods = sorted(r.status_code for r in ex.map(lambda a: m.cambiar(a, 400000, ana), ("Beto", "Carla")))
     check(cods == [200, 409] and m.rake_vivo() == 400000, f"Beto y Carla a la vez: entra uno ({cods}, {m.rake_vivo()})")
 
+    # "Terminar" y "Rake" que esperaban el turno de Ana mientras otro la cambiaba.
+    # Se retiene el turno con un lock para que el cruce ocurra siempre.
+    for op in ("end", "declare-rake"):
+        for con_turno in (True, False):
+            m = Mesa(c, club, auths)
+            ana = m.abierto()
+            extra = {"shift_id": ana} if con_turno else {}
+            freno = subprocess.Popen([*DB, "-q", "-c", f"BEGIN; SELECT 1 FROM dealer_shifts WHERE id={ana} FOR UPDATE; "
+                                      f"SELECT pg_sleep(1.5); COMMIT;"], stdout=subprocess.DEVNULL)
+            time.sleep(0.5)
+            with ThreadPoolExecutor(2) as ex:
+                cambio = ex.submit(m.cambiar, "Beto", 400000, ana)
+                time.sleep(0.4)
+                r = ex.submit(m.post, op, declared_rake=400000, **extra).result()
+                cambio = cambio.result()
+            freno.wait()
+            titulo = f"cambio y {op} a la vez, página {'nueva' if con_turno else 'anterior'}"
+            check(cambio.status_code == 200, f"{titulo}: el cambio se guarda")
+            sin_cambios(m, r, 409, titulo)
+            dice(r, titulo, "Ahora está Beto" if con_turno else "acaba de cambiar")
+
     print("\nCierre de mesa después de repetir")
     # Ana 2 h ($400.000), Beto 2 h ($200.000), Ana 2 h (el resto de $1.000.000).
     m = Mesa(c, club, auths)
