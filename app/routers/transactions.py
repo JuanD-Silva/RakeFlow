@@ -2,7 +2,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, delete
+from sqlalchemy import func, delete, text
+from sqlalchemy.exc import DBAPIError
 from pydantic import BaseModel
 from sqlalchemy.orm import selectinload
 from .. import models, schemas, services
@@ -349,6 +350,31 @@ async def create_tip(
     return new_tx
 
 
+async def _tomar_turno_jackpot(db: AsyncSession, club: models.Club):
+    """Pone en fila los pagos de jackpot del club hasta el commit: sin esto, dos
+    cajeros a la vez leían el mismo saldo y entre los dos pagaban de más.
+
+    Se bloquea el club y no la mesa porque el jackpot es uno para todas las mesas.
+    key_share=True (FOR NO KEY UPDATE) NO frena los INSERT que apuntan al club
+    (auditoría): con un FOR UPDATE normal, los buy-ins esperarían y un cierre de
+    mesa simultáneo podría terminar en deadlock. El ajuste manual sí espera, y por
+    eso se relee acá: el valor cargado al autenticar puede ser viejo.
+    """
+    await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    try:
+        await db.refresh(club, attribute_names=["jackpot_adjustment"], with_for_update={"key_share": True})
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) != "55P03":  # lock_not_available
+            raise
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Hay otra operación del club en curso. Espera unos segundos e intenta de nuevo.",
+        )
+    # El tope es solo para esperar turno, no para el resto de la transacción.
+    await db.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+
+
 # ---------------------------------------------------------
 # 4. JACKPOT PAYOUT (Pago de Premio) - ⚠️ LÓGICA CRÍTICA
 # ---------------------------------------------------------
@@ -372,6 +398,7 @@ async def create_jackpot_payout(
     # negativo de un club (Mambo: −$1,4M) creía que había $1,6M cuando quedaban
     # $200k y autorizaba pagar de más, dejando el saldo real —el que ahora ven
     # los jugadores en el link público— en negativo.
+    await _tomar_turno_jackpot(db, current_club)
     current_balance = await services.club_jackpot(db, current_club)
 
     # 3. Verificar si alcanza
