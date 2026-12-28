@@ -41,12 +41,14 @@ AUTONOMOS = [
     "test_self_register.py", "test_session_dealer_payments.py", "test_session_rake_summary.py",
     "test_subscription_ledger.py", "test_tournament_seating.py", "test_verify_flow.py",
     "test_reparto_socios.py",
-    "e2e_delete_torneo.py", "e2e_preinscripcion.py",
+    "e2e_delete_torneo.py", "e2e_passkeys.py", "e2e_preinscripcion.py",
 ]
 # Esperan un backend ya corriendo en :8010.
 CON_BACKEND = [
     "e2e_club_info_tables.py", "e2e_jackpot_publico.py", "e2e_multi_cuenta.py", "e2e_players_insights.py",
     "e2e_push.py", "e2e_push_triggers.py", "e2e_reto_escalonado.py",
+    "e2e_cambio_cuenta.py",
+    "e2e_sesion_tras_cambio_clave.py",
 ]
 # No se automatizan: se informan en cada corrida con su motivo.
 EXCLUIDOS = {

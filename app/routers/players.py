@@ -6,7 +6,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import and_, func, text
+from sqlalchemy import and_, delete, func, text
 from sqlalchemy.future import select
 from typing import List, Optional
 from datetime import datetime, timedelta
@@ -523,6 +523,10 @@ async def reset_player_access(
     user.phone = phone
     user.phone_verified = False
     user.hashed_password = None
+    # La cuenta puede pasar a otra persona: que no vea ni borre las huellas del
+    # dueño anterior (abrirla ya no podían: cambió la clave).
+    await db.execute(delete(models.PasskeyCredential).where(models.PasskeyCredential.user_id == user.id))
+    await db.execute(delete(models.PasskeyChallenge).where(models.PasskeyChallenge.user_id == user.id))
     user.invitation_token = code
     user.invitation_expires_at = datetime.utcnow() + timedelta(hours=24)
     user.invitation_sent_at = datetime.utcnow()
@@ -656,10 +660,9 @@ async def activate_player(
     )
     await db.commit()
 
-    # Token con uids = esta cuenta + las hermanas que la misma clave abre, para
+    # Token con esta cuenta + las hermanas que la misma clave abre, para
     # que el switcher funcione apenas activás una 2da cuenta.
-    uids = [user.id] + [u.id for u in hermanas]
-    access_token = accounts.token_for(user, club, uids)
+    access_token = accounts.token_for(user, club, [user] + hermanas)
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -815,7 +818,7 @@ async def self_register_player(
     )
     await db.commit()
 
-    access_token = accounts.token_for(user, club, [user.id])
+    access_token = accounts.token_for(user, club)
     return {
         "access_token": access_token,
         "token_type": "bearer",
