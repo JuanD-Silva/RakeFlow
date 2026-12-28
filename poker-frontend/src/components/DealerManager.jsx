@@ -22,7 +22,7 @@ export default function DealerManager() {
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [existsNotice, setExistsNotice] = useState(null);  // se intentó crear uno que ya existía
-  const existsNoticeRef = useRef(null);
+  const formRef = useRef(null);
   const [invitingId, setInvitingId] = useState(null);
   const [invitePhone, setInvitePhone] = useState("");
   const [inviteError, setInviteError] = useState(null);
@@ -47,7 +47,7 @@ export default function DealerManager() {
 
   // La edición se abre en la fila del dealer, que puede quedar fuera de la pantalla.
   useEffect(() => {
-    if (existsNotice && !loading) existsNoticeRef.current?.scrollIntoView({ block: 'center' });
+    if (existsNotice && !loading) formRef.current?.scrollIntoView({ block: 'center' });
   }, [existsNotice, loading]);
 
   const startEdit = (dealer) => {
@@ -174,9 +174,9 @@ export default function DealerManager() {
   };
 
   const editForm = (
-    <div className="bg-gray-900/60 border border-amber-500/30 rounded-xl p-4 space-y-3">
+    <div ref={formRef} className="bg-gray-900/60 border border-amber-500/30 rounded-xl p-4 space-y-3">
       {existsNotice && (
-        <p ref={existsNoticeRef} role="status" className="text-amber-200 text-sm bg-amber-500/10 border border-amber-500/50 rounded-lg px-3 py-2 break-words">
+        <p role="status" className="text-amber-200 text-sm bg-amber-500/10 border border-amber-500/50 rounded-lg px-3 py-2 break-words">
           {existsNotice}
         </p>
       )}

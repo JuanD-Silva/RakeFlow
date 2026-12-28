@@ -10,6 +10,7 @@ import { formatMoney } from '../utils/formatters';
 export default function DealerExistsNotice({ dealer, onUse, onBack }) {
   const { isOwner } = useAuth();  // solo el dueño ve Reglas en el menú
   const ref = useRef(null);
+  const rates = `${formatMoney(dealer.hourly_rate_cop)}/h y ${dealer.rake_pct}%`;
 
   useEffect(() => { ref.current?.scrollIntoView({ block: 'center' }); }, []);
 
@@ -18,7 +19,7 @@ export default function DealerExistsNotice({ dealer, onUse, onBack }) {
       <div className="flex items-center gap-3">
         <ExclamationTriangleIcon className="w-5 h-5 text-amber-500 shrink-0" />
         <span className="min-w-0 break-words">
-          {dealer.name} ya existe con {formatMoney(dealer.hourly_rate_cop)}/h y {dealer.rake_pct}% del rake.
+          {dealer.name} ya existe con {rates} del rake.
           Las tarifas que escribiste no se guardaron.{' '}
           {isOwner ? 'Puedes cambiarlas en Reglas.' : 'Para cambiarlas, pídeselo al dueño.'}
         </span>
@@ -29,7 +30,7 @@ export default function DealerExistsNotice({ dealer, onUse, onBack }) {
           onClick={onUse}
           className="flex-1 min-w-0 break-words bg-amber-600 hover:bg-amber-500 text-white font-bold py-2 px-2 rounded-lg text-xs uppercase"
         >
-          Usar a {dealer.name} con esas tarifas
+          Usar a {dealer.name} con {rates}
         </button>
         <button
           type="button"
