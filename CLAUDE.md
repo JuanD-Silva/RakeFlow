@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-RakeFlow is a multi-tenant SaaS for managing poker clubs. It tracks cash game sessions, tournaments, player transactions, rake collection, and financial distribution. The codebase is in Spanish (comments, some variable names).
+RakeFlow is a multi-tenant SaaS for managing poker clubs. It tracks cash game sessions, tournaments, player transactions, rake collection, and financial distribution. The codebase is in Spanish (comments, some variable names). Read `PRODUCT.md` (users, voice, product rules) before changing UI, copy or product behavior.
 
 ## Architecture
 
