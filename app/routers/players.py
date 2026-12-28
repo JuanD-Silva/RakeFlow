@@ -656,7 +656,7 @@ async def activate_player(
     )
     await db.commit()
 
-    # Token con uids = esta cuenta + las hermanas que la misma clave abre, para
+    # Token con esta cuenta + las hermanas que la misma clave abre, para
     # que el switcher funcione apenas activás una 2da cuenta.
     access_token = accounts.token_for(user, club, [user] + hermanas)
     return {
