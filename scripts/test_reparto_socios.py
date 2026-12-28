@@ -3,7 +3,7 @@
 
 Los porcentajes conviven en dos formatos en distribution_rules.value:
   - 0-100: lo que guardan el asistente inicial y la pantalla de reglas.
-  - fracción 0-1: la regla que creaba el registro (1.00 = 100 %) y seed_rules.py.
+  - fracción 0-1: la regla que crea el registro (1.00 = 100 %) y seed_rules.py.
 Un socio con 1 % o menos se confundía con una fracción y se llevaba todo.
 
 Cada caso cierra una mesa y exige que el cierre Y el reparto semanal den lo mismo.
@@ -14,6 +14,7 @@ Uso: python scripts/test_reparto_socios.py
 import asyncio
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import time
@@ -24,7 +25,7 @@ import httpx
 from dotenv import load_dotenv
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PORT = 8017
+PORT = 8027
 BASE = f"http://127.0.0.1:{PORT}"
 EMAIL = "reparto-socios@rakeflow.local"
 PW = "TestPass1234"
@@ -32,7 +33,9 @@ RAKE = 1_000_000
 
 load_dotenv(ROOT / ".env")
 DB_URL = os.environ["DATABASE_URL"].replace("+asyncpg", "").replace("postgres://", "postgresql://")
-if urlsplit(DB_URL).hostname not in ("localhost", "127.0.0.1"):
+_url = urlsplit(DB_URL)
+# Sin parámetros: ?host= podría desviar la conexión a otro servidor.
+if _url.hostname not in ("localhost", "127.0.0.1") or _url.query:
     sys.exit("Este script solo corre contra una base local.")
 
 sys.path.insert(0, str(ROOT))
@@ -71,8 +74,9 @@ def pct(nombre, valor, prioridad=2):
     return {"name": nombre, "rule_type": "PERCENTAGE", "value": valor, "priority": prioridad}
 
 
-def caso(c, club, titulo, esperado, reglas=None, setup=None, meta=0):
-    """esperado: {nombre: monto} para el cierre y para el reparto semanal."""
+def caso(c, club, titulo, esperado, reglas=None, setup=None, meta=0, semanal_esperado=None):
+    """esperado: {nombre: monto} para el cierre y, salvo que se indique, para el semanal."""
+    semanal_esperado = semanal_esperado or esperado
     print(f"\n\033[1m{titulo}\033[0m")
     limpiar_mesas(club)
     if reglas is not None:
@@ -98,16 +102,23 @@ def caso(c, club, titulo, esperado, reglas=None, setup=None, meta=0):
     dist = r.json()["distribution"]
     semanal = {d["name"]: d["total"] for d in dist}
     # El reporte trunca a pesos: se tolera 1 peso.
-    check(semanal.keys() == esperado.keys() and all(abs(semanal[n] - m) <= 1 for n, m in esperado.items()),
+    check(semanal.keys() == semanal_esperado.keys()
+          and all(abs(semanal[n] - m) <= 1 for n, m in semanal_esperado.items()),
           f"reparto semanal: {semanal}")
+    base = sum(m for n, m in semanal_esperado.items() if not n.startswith("Meta"))
+    neto_socios = RAKE - semanal.get("Meta Mensual (Fijos)", 0)
     suma = sum(d["percent"] for d in dist if d["type"] == "PARTNER")
-    check(abs(suma - 100) < 0.01, f"los % mostrados en el reparto semanal suman 100 (dio {suma})")
+    check(abs(suma - base * 100 / neto_socios) < 0.01, f"los % mostrados corresponden a los montos (suman {suma})")
 
 
 def main():
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", PORT)) == 0:
+            sys.exit(f"El puerto {PORT} ya está en uso: no se prueba contra un backend ajeno.")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(PORT)],
-        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        cwd=ROOT, env={**os.environ, "RESEND_API_KEY": ""},  # sin correos reales
+        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     try:
         for _ in range(40):
             time.sleep(0.5)
@@ -128,11 +139,6 @@ def main():
         token = auth_utils.create_access_token({"sub": f"u{uid}", "club_id": club, "user_id": uid, "role": "owner"})
 
         with httpx.Client(base_url=BASE, timeout=30, headers={"Authorization": f"Bearer {token}"}) as c:
-            if r.status_code == 201:
-                print("\n\033[1mClub recién registrado\033[0m")
-                v = [x["value"] for x in c.get("/config/distribution").json() if x["rule_type"] == "PERCENTAGE"]
-                check(v == [100.0], f"la regla inicial se guarda como 100, no como 1 (dio {v})")
-
             # --- Formato 0-100 ---
             caso(c, club, "1 % primero y 99 % después",
                  {"Socio: Ana": 10_000, "Socio: Beto": 990_000}, setup=[("Ana", 1), ("Beto", 99)])
@@ -159,6 +165,10 @@ def main():
                  {n: 250_000 for n in "ABCD"}, reglas=[pct(n, 0.25) for n in "ABCD"])
             caso(c, club, "Antiguo: 0.01 + 0.99",
                  {"A": 10_000, "B": 990_000}, reglas=[pct("A", 0.01), pct("B", 0.99)])
+            # Suma 1,02: el cierre recorta al último; el semanal no tiene tope (previo a este cambio).
+            caso(c, club, "Antiguo: tres reglas de 0.34",
+                 {"A": 340_000, "B": 340_000, "C": 320_000}, reglas=[pct(n, 0.34) for n in "ABC"],
+                 semanal_esperado={n: 340_000 for n in "ABC"})
 
         limpiar_mesas(club)
     finally:

@@ -36,13 +36,12 @@ def partner_percents(values) -> list[float]:
 
     Fuente ÚNICA para el cierre de mesa y el reparto semanal. En la base conviven
     dos formatos: 0-100 (lo que guardan las pantallas) y fracción 0-1 (la regla
-    1.00 = 100 % que creaba el registro). Un valor suelto es ambiguo (1 puede ser
-    1 % o 100 %), pero el conjunto no: las pantallas exigen que sume 100, así que
-    solo un juego de reglas que en total suma ~1 está en fracciones. El 0.005 es el
-    mismo margen de redondeo que aceptan las pantallas (99,5 a 100,5).
+    1.00 = 100 % que crea el registro). Un valor suelto es ambiguo (1 puede ser
+    1 % o 100 %), pero el conjunto no: las pantallas exigen que sume 100 (99,5 a
+    100,5), así que son fracciones solo si ninguno pasa de 1 y no llegan a esa suma.
     """
     values = [v or 0.0 for v in values]
-    if sum(values) <= 1.005:
+    if max(values, default=0) <= 1 and sum(values) < 99.5:
         return [round(v * 100, 10) for v in values]
     return values
 
