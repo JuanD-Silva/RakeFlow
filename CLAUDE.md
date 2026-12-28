@@ -31,7 +31,9 @@ docker-compose up -d
 # Alembic migrations: hand-written idempotent SQL, never --autogenerate (see /crear-migracion)
 alembic upgrade head
 
-# Tests: standalone scripts, no pytest and no CI on PRs. Read the header before running one
+# Tests: standalone scripts (no pytest). The `pruebas` check runs them on every PR against a
+# temporary database. List new test_*.py / e2e_*.py in scripts/run_ci_tests.py or it fails.
+# That runner DROPS the local database; to run one script, read its header first
 python scripts/test_rebalance_min5.py
 ```
 
@@ -75,7 +77,7 @@ npm run lint     # ESLint
 ## Important Notes
 
 - Tables are auto-created on startup via `metadata.create_all` (in addition to Alembic migrations).
-- Merging to `main` deploys to production and runs `alembic upgrade head` on the live database (`Procfile`). Never merge without Juan David's approval.
+- Merging to `main` deploys to production and runs `alembic upgrade head` on the live database (`Procfile`). See the merge rule under "Agentes y skills".
 - CORS origins come from `ALLOWED_ORIGINS` (`app/main.py`).
 - `SECRET_KEY` is read from the environment (`app/auth_utils.py`); never hardcode it.
 - All database operations are async (AsyncSession). Use `await` with all DB calls.
@@ -95,5 +97,7 @@ La sesión principal coordina. Antes de abrir o actualizar un PR, mira el diff y
 
 - Un BLOCKER se corrige y se vuelve a pasar ese mismo revisor. Los WARN que no se corrijan van en la descripción del PR.
 - Los revisores solo informan: los cambios los hace la sesión principal.
-- Flujo: rama, PR, revisores, aprobación de Juan David, merge y, cuando termine el deploy, skill `smoke-prod`.
+- Flujo: rama, PR, revisores, check `pruebas` en verde, QA independiente, merge y, cuando termine el deploy, skill `smoke-prod`.
+- Quién fusiona depende de la clasificación del cambio en las instrucciones del proyecto. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO (como dinero, acceso o migraciones): decide Juan David. Ante la duda, es ROJO. Quien escribió el PR no lo fusiona por su cuenta.
+- `pruebas` migra una base vacía: una migración que solo falla con datos existentes pasa en verde. Revísala a mano.
 - Los hooks corren solos: `protect-paths.py` bloquea editar `.env`, lockfiles y migraciones existentes; `validate-file.py` revisa cada `.py`, `.js` o `.jsx` editado. Si un hook bloquea algo, no lo esquives por Bash.
