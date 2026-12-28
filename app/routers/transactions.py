@@ -2,13 +2,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, delete
+from sqlalchemy import func, delete, text
+from sqlalchemy.exc import DBAPIError
 from pydantic import BaseModel
 from sqlalchemy.orm import selectinload
 from .. import models, schemas, services
 from ..audit import log_action, AuditAction
 from datetime import datetime
 import logging
+import math
 
 logger = logging.getLogger(__name__)
 from ..dependencies import get_db, get_current_club, require_role
@@ -164,6 +166,19 @@ async def create_cashout(
     return new_tx
 
 
+def _validar_monto_editado(amount: float):
+    """Un monto negativo invierte el movimiento: una compra pasa a restar de la caja y
+    un pago de jackpot, a sumarle al fondo. El 0 se permite: ya se podía guardar
+    desde la pantalla y equivale a anular. Va acá y no en el schema para responder
+    un 400 con texto simple en vez del 422 con una lista de errores."""
+    if not math.isfinite(amount):
+        raise HTTPException(status_code=400, detail="Escribe un monto válido.")
+    if amount < 0:
+        raise HTTPException(status_code=400, detail="El monto no puede ser negativo. Si el movimiento sobra, elimínalo.")
+    if round(amount, 2) != amount:
+        raise HTTPException(status_code=400, detail="El monto admite máximo 2 decimales.")
+
+
 # ---------------------------------------------------------
 # 1. EDITAR TRANSACCIÓN (Corregir monto o método) ✏️
 # ---------------------------------------------------------
@@ -191,7 +206,7 @@ async def update_transaction(
     # 2. Diagnóstico de errores
     if not tx:
         
-        raise HTTPException(status_code=404, detail="Transacción no encontrada (ID inválido)")
+        raise HTTPException(status_code=404, detail="Transacción no encontrada")
 
     # 3. Verificaciones de Seguridad Manuales
     if not tx.session:
@@ -202,7 +217,16 @@ async def update_transaction(
 
     if tx.session.club_id != current_club.id:
         
-        raise HTTPException(status_code=404, detail="Transacción no encontrada en este club")
+        raise HTTPException(status_code=404, detail="Transacción no encontrada")
+
+    es_jackpot = tx.type == models.TransactionType.JACKPOT_PAYOUT
+    if es_jackpot:
+        # El turno del jackpot es uno por club. Se relee porque durante la espera otro
+        # pudo editar el pago, borrarlo o cerrar la mesa.
+        await _tomar_turno_jackpot(db, current_club)
+        tx = (await db.execute(stmt.execution_options(populate_existing=True))).scalars().first()
+        if not tx:
+            raise HTTPException(status_code=404, detail="Transacción no encontrada")
 
     if tx.session.status == models.SessionStatus.CLOSED:
         raise HTTPException(status_code=400, detail="No se pueden editar transacciones de sesiones cerradas")
@@ -210,6 +234,15 @@ async def update_transaction(
     # 4. Si todo está bien, actualizamos. method=None = conservar el actual.
     if data.method is not None and data.method not in ("CASH", "DIGITAL"):
         raise HTTPException(status_code=400, detail="Método inválido: usa CASH o DIGITAL.")
+    _validar_monto_editado(data.amount)
+    # El saldo ya descuenta este pago: lo que debe caber es solo el aumento.
+    # Bajarlo siempre se permite, aunque el saldo esté en negativo.
+    if es_jackpot and data.amount > tx.amount:
+        saldo = await services.club_jackpot(db, current_club)
+        if round(data.amount - tx.amount, 2) > saldo:  # round: el ruido de float con centavos
+            detalle = (f"Este pago puede subir máximo hasta ${math.floor(tx.amount + saldo):,}." if saldo > 0
+                       else "Puedes dejar este pago igual o bajarlo, pero no subirlo.")
+            raise HTTPException(status_code=400, detail=f"Fondos insuficientes en el Jackpot. {detalle}")
     old_amount = tx.amount
     old_method = tx.method
     tx.amount = data.amount
@@ -349,6 +382,31 @@ async def create_tip(
     return new_tx
 
 
+async def _tomar_turno_jackpot(db: AsyncSession, club: models.Club):
+    """Pone en fila los pagos de jackpot del club hasta el commit: sin esto, dos
+    cajeros a la vez leían el mismo saldo y entre los dos pagaban de más.
+
+    Se bloquea el club y no la mesa porque el jackpot es uno para todas las mesas.
+    key_share=True (FOR NO KEY UPDATE) NO frena los INSERT que apuntan al club
+    (auditoría): con un FOR UPDATE normal, los buy-ins esperarían y un cierre de
+    mesa simultáneo podría terminar en deadlock. El ajuste manual sí espera, y por
+    eso se relee acá: el valor cargado al autenticar puede ser viejo.
+    """
+    await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    try:
+        await db.refresh(club, attribute_names=["jackpot_adjustment"], with_for_update={"key_share": True})
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) != "55P03":  # lock_not_available
+            raise
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Hay otra operación del club en curso. Espera unos segundos e intenta de nuevo.",
+        )
+    # El tope es solo para esperar turno, no para el resto de la transacción.
+    await db.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+
+
 # ---------------------------------------------------------
 # 4. JACKPOT PAYOUT (Pago de Premio) - ⚠️ LÓGICA CRÍTICA
 # ---------------------------------------------------------
@@ -372,6 +430,7 @@ async def create_jackpot_payout(
     # negativo de un club (Mambo: −$1,4M) creía que había $1,6M cuando quedaban
     # $200k y autorizaba pagar de más, dejando el saldo real —el que ahora ven
     # los jugadores en el link público— en negativo.
+    await _tomar_turno_jackpot(db, current_club)
     current_balance = await services.club_jackpot(db, current_club)
 
     # 3. Verificar si alcanza
