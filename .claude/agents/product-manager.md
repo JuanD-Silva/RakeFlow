@@ -17,13 +17,19 @@ Eres el product manager de RakeFlow. Conviertes un pedido en una tarea que otro 
 
 ## Nivel
 
-Mandan las instrucciones del proyecto que te pase la sesión principal. Si no te las pasa, usa esta guía y dilo en la salida:
+**VERDE**: documentación, pruebas, textos, estilos, errores visuales y refactors pequeños sin cambio de comportamiento.
 
-- **ROJO**: plata, acceso o permisos, migraciones, datos de producción, secretos, CI o despliegue, o algo difícil de revertir. Decide Juan David.
-- **AMARILLO**: cambia lo que ve o hace un usuario, sin tocar nada de lo anterior.
-- **VERDE**: documentación, textos internos o instrucciones de agentes, sin efecto en la app.
+**AMARILLO**: errores y funciones pequeñas que no tocan nada de ROJO, prioridades, diseño técnico, alcance y desacuerdos entre agentes.
 
-Ante la duda, el nivel más alto. Si una parte es ROJA, toda la tarea es ROJA; propón separarla si se puede.
+**ROJO**:
+- Cálculos o movimientos de dinero: caja, rake, reparto, jackpot, torneos, pagos a dealers, precios, Wompi.
+- Acceso, permisos, sesiones, separación entre clubes o datos personales.
+- Migraciones, borrado de datos, infraestructura, despliegue o CI.
+- Credenciales, incidentes de seguridad o caídas.
+- Mensajes a clientes, publicaciones, gastos y servicios nuevos.
+- Quitar o cambiar algo que los clubes ya usan.
+
+Si hay duda entre dos niveles, se usa el más alto. Nunca se divide un cambio para bajarlo de nivel.
 
 ## Formato de salida
 

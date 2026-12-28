@@ -100,7 +100,7 @@ La sesión principal coordina. Usa `product-manager` antes de programar, los rev
 - Un BLOCKER se corrige y se vuelve a pasar ese mismo revisor. Los WARN que no se corrijan van en la descripción del PR.
 - Los agentes solo informan: los cambios los hace la sesión principal. Después de un RECHAZADO o de otro commit, QA se repite.
 - Flujo: tarea con criterios, rama, revisores, PR, check `pruebas` en verde, QA independiente, merge y, cuando termine el deploy, skill `smoke-prod`.
-- Quién fusiona depende de la clasificación del cambio en las instrucciones del proyecto. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO (como dinero, acceso o migraciones): decide Juan David. Ante la duda, es ROJO. Quien escribió el PR no lo fusiona por su cuenta.
+- Quién fusiona depende del nivel del cambio, definido en `.claude/agents/product-manager.md`. VERDE y AMARILLO: el coordinador, solo si `pruebas` y QA pasan. ROJO: decide Juan David. Ante la duda entre dos niveles, el más alto, y nunca se divide un cambio para bajarlo de nivel. Quien escribió el PR no lo fusiona por su cuenta.
 - Nadie fusiona si `pruebas` no está en verde. Es una regla de trabajo: GitHub no lo impide, así que compruébalo en el último commit del PR antes de fusionar.
 - `pruebas` migra una base vacía: una migración que solo falla con datos existentes pasa en verde. Revísala a mano.
 - Los hooks corren solos: `protect-paths.py` bloquea editar `.env`, lockfiles y migraciones existentes; `validate-file.py` revisa cada `.py`, `.js` o `.jsx` editado. Si un hook bloquea algo, no lo esquives por Bash.
