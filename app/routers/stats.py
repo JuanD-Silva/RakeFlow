@@ -52,6 +52,63 @@ async def _get_net_profit_in_range(db: AsyncSession, club_id: int, start: dateti
 
     return (cash + int(tourney))
 
+
+async def _get_expenses_in_range(db: AsyncSession, club_id: int, start: datetime, end: datetime) -> float:
+    """Gastos del rango: dealers y cortesías de las mesas cash + dealers de torneo.
+
+    El rake de torneos suma al bruto, así que su costo de dealers tiene que restar
+    aquí: si no, el neto que se reparte a socios "olvida" esos turnos. Misma función
+    que usa /dealer-payments."""
+    cash = (await db.execute(
+        select(
+            func.coalesce(func.sum(models.Session.dealer_cost + models.Session.courtesy_cost), 0)
+        ).where(
+            models.Session.club_id == club_id,
+            models.Session.status == models.SessionStatus.CLOSED,
+            models.Session.end_time >= start,
+            models.Session.end_time <= end,
+        )
+    )).scalar() or 0
+    return float(cash) + await services.tournament_dealer_cost_in_range(db, club_id, start, end)
+
+
+async def _monthly_goal_due_in_range(
+    db: AsyncSession, club_id: int, target: float, start: datetime, end: datetime
+) -> float:
+    """Cuánto de la meta mensual le toca apartar al rango [start, end].
+
+    Cada mes tiene su propia meta: una semana que cruza de mes aparta lo que le
+    falte a cada uno. Lo ya cubierto se mide con rake NETO, igual que lo que se
+    reparte: la plata que se fue en dealers y cortesías no cubrió la meta."""
+    async def net(desde, hasta):
+        return (await _get_net_profit_in_range(db, club_id, desde, hasta)
+                - await _get_expenses_in_range(db, club_id, desde, hasta))
+
+    # Solo los meses con rake pueden apartar: un rango de años no recorre meses vacíos.
+    months = set()
+    for model, closed in ((models.Session, models.SessionStatus.CLOSED), (models.Tournament, "COMPLETED")):
+        months.update((await db.execute(
+            select(func.date_trunc("month", model.end_time)).distinct().where(
+                model.club_id == club_id,
+                model.status == closed,
+                model.end_time >= start,
+                model.end_time <= end,
+            )
+        )).scalars().all())
+
+    due = 0.0
+    for month_start in months:
+        next_month = (month_start + timedelta(days=32)).replace(day=1)
+        since = max(start, month_start)
+        until = min(end, next_month - timedelta(microseconds=1))
+        covered = 0.0
+        if since > month_start:
+            covered = max(0.0, await net(month_start, since - timedelta(microseconds=1)))
+        gap = max(0.0, target - covered)
+        if gap > 0:
+            due += min(gap, max(0.0, await net(since, until)))
+    return due
+
 # ---------------------------------------------------------
 # 1. DASHBOARD GENERAL (KPIs) 📊
 # ---------------------------------------------------------
@@ -256,23 +313,8 @@ async def get_weekly_distribution(
         # 2. Profit de ESTA SEMANA (rake BRUTO: cash declarado + torneos)
         net_profit_week = await _get_net_profit_in_range(db, current_club.id, start_dt, end_dt)
 
-        # 2b. Gastos del cierre (salario dealers + cortesías) de las mesas cash
-        #     del rango → rake NETO = bruto - gastos.
-        exp_stmt = select(
-            func.coalesce(func.sum(models.Session.dealer_cost + models.Session.courtesy_cost), 0)
-        ).where(
-            models.Session.club_id == current_club.id,
-            models.Session.status == models.SessionStatus.CLOSED,
-            models.Session.end_time >= start_dt,
-            models.Session.end_time <= end_dt,
-        )
-        expenses_cash = float((await db.execute(exp_stmt)).scalar() or 0)
-        # 2c. Dealers de TORNEO: el rake de torneos ya suma al bruto (2), asi que
-        #     su costo de dealers tiene que restar aqui — si no, el neto que se
-        #     reparte a socios "olvida" esos turnos y solo cuadra en clubes sin
-        #     torneos. Misma funcion que usa /dealer-payments.
-        expenses_tourney = await services.tournament_dealer_cost_in_range(db, current_club.id, start_dt, end_dt)
-        expenses_week = expenses_cash + expenses_tourney
+        # 2b. Gastos (dealers + cortesías) → rake NETO = bruto - gastos.
+        expenses_week = await _get_expenses_in_range(db, current_club.id, start_dt, end_dt)
         net_rake_week = net_profit_week - expenses_week
 
         # 3. Lógica de Cascada — se reparte sobre el rake NETO (igual que el cierre:
@@ -305,26 +347,11 @@ async def get_weekly_distribution(
         quota_rule = (await db.execute(stmt_quota)).scalars().first()
 
         if quota_rule and remaining_pool > 0:
-            target = quota_rule.value
-            
-            # Inicio del Mes
-            month_start = start_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-            
-            # Calcular cuánto se generó ANTES de empezar esta semana
-            if start_dt > month_start:
-                prior_end = start_dt - timedelta(seconds=1)
-                profit_prior = await _get_net_profit_in_range(db, current_club.id, month_start, prior_end)
-            else:
-                profit_prior = 0.0
+            due = await _monthly_goal_due_in_range(db, current_club.id, quota_rule.value or 0.0, start_dt, end_dt)
+            # Tope: el neto del rango. Si un mes de la semana dio pérdida, no se reparte más de lo que hay.
+            payment = min(remaining_pool, due)
 
-            # ¿Cuánto de la meta ya estaba lleno?
-            covered_before = min(max(0, profit_prior), target)
-            
-            # ¿Cuánto falta?
-            gap = target - covered_before
-            
-            if gap > 0:
-                payment = min(remaining_pool, gap)
+            if payment > 0:
                 distribution.append({
                     "name": quota_rule.name or "Meta Mensual",
                     "total": int(payment),
